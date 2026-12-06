@@ -1,6 +1,7 @@
-# auto-heijn
+# Gezond
 
-Fills your Albert Heijn basket from an Apple Reminders shopping list. You check out yourself.
+Fills your Albert Heijn basket from an Apple Reminders shopping list, and keeps the household's meal plan, recipes
+and weigh-ins in a web app. You check out yourself. The bridge's Keychain entry and config folder keep the name auto-heijn.
 
 Three parts:
 
@@ -26,7 +27,7 @@ Not affiliated with Albert Heijn. AH doesn't document its app API and may change
 ## Server
 
 ```sh
-docker run -p 8080:8080 -e BRIDGE_TOKEN=... -e DATABASE_URL=... ghcr.io/calebsargeant/auto-heijn:<version>
+docker run -p 8080:8080 -e BRIDGE_TOKEN=... -e DATABASE_URL=... ghcr.io/calebsargeant/gezond:<version>
 ```
 
 | Variable | |
@@ -56,7 +57,7 @@ page within a minute. When AH stops accepting the saved login, Slack asks you to
 ## Bridge
 
 ```sh
-brew install magmamoose/tap/auto-heijn
+brew install magmamoose/tap/gezond
 security add-generic-password -U -s auto-heijn -a bridge-token -w   # paste BRIDGE_TOKEN
 ```
 
@@ -67,7 +68,7 @@ security add-generic-password -U -s auto-heijn -a bridge-token -w   # paste BRID
 ```
 
 ```sh
-brew services start auto-heijn
+brew services start gezond
 ```
 
 The first run makes macOS ask whether `remindctl` may use Reminders: click Allow. The grant belongs to
@@ -133,6 +134,8 @@ dinner and snacks for each day, built around next week's AH bonus deals, which A
   guess, marked `?`, and one it can't find at all is named.
 - The products go into the basket with the same checks as the list: nothing while an order is open or a
   delivery is booked, and nothing while `AH_WRITE` is off.
+- To stop the Saturday plan, for example when the week's list is posted another way, set the kv key
+  `plan:auto` to `"off"`. `plan` still makes one when asked.
 - The plan follows what `household` says about the people, their goals and how much they want to cook.
   For each adult it works out what to eat a day from sex, birth date, height, weight, how active they are,
   any weight to lose a week (and from when) and breastfeeding, so give those, even rough ones. Mifflin-St
@@ -149,23 +152,30 @@ dinner and snacks for each day, built around next week's AH bonus deals, which A
 - **Make a new plan** replaces it, and so does `plan`. Before Friday, `plan` plans the current week.
   Prices are today's, so the total is an estimate.
 
-## Recipes web app
+## Gezond web app
 
-`web/` holds the household's recipes for the meal plan to build on: a name, servings, ingredients with
+`web/` is Gezond, the web app: the weekly meal plan, weigh-ins, and the household's recipes for the plan to build on: a name, servings, ingredients with
 amounts, and steps or a link. It installs on an iPhone from Safari with Share, Add to Home Screen.
+Its Meal plan tab shows the planned week: each day's meals with each person's amounts, the recipes,
+notes and the shopping list, and next week's once that is planned.
 
-- It runs on Cloudflare Pages. A Pages Function passes `/api/auth/*` and `/api/recipes*` to the server
+- It runs on Cloudflare Pages. A Pages Function passes `/api/auth/*`, `/api/recipes*`, `/api/health*`
+  and `/api/plan` to the server
   through a Cloudflare Tunnel, behind an Access app that admits only the Function's service token, and
   the server checks the JWT Access adds to each of those requests.
+- The Shortcut can also post to `/weigh-in` on another custom domain of the Pages project (never
+  `*.pages.dev`), so weigh-ins can have a host of their own. That is the app's `/api/health/weigh-in`.
 - Sign-in uses passkeys. Add one once at `/enroll`, which sits behind an Access login, with an email
   from `HOUSEHOLD_EMAILS`. After that the app signs in with Face ID, and a session lasts a year.
 - Each recipe is a row in the server's database, so edits from two phones don't overwrite each other.
   The plan sees every recipe; a long book goes to it in short form rather than cut.
 - Name ingredients the way you would search for them at AH. The plan matches them like list items.
+- `GET /api/plan` returns the weeks a planner saved in kv `week:<Monday>` (JSON, as the Meal plan tab
+  reads it), from the one running today: at most this week and the next.
 
 To set it up:
 
-1. Create the Pages project, `npx wrangler pages project create auto-heijn --production-branch main`,
+1. Create the Pages project, `npx wrangler pages project create gezond --production-branch main`,
    and give it a custom domain.
 2. In the project's production environment, set `APP_HOST` (the custom domain), `API_ORIGIN` (the
    tunnel's hostname, with `https://`), and `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET` (the service
@@ -176,11 +186,45 @@ To set it up:
 
 The icons are drawn from `web/public/icons/icon.svg` and `icon-full.svg`; replace the PNGs to change them.
 
+## Weigh-ins
+
+Each adult's scale app writes to Apple Health. A Shortcut on their iPhone sends the newest weigh-in to
+`POST /api/health/weigh-in` on the web app's host, so the meal plan can size food from real weights. Health
+data can't be read while a phone is locked, so the Shortcut runs when the scale app is closed, right after
+weighing.
+
+1. In the web app, open **Weigh-ins from Apple Health**, enter your first name and press **Make a token**. Copy it.
+2. In Shortcuts, make a shortcut called "Send weigh-in":
+   - **Find Health Samples** where Type is Weight, sorted by Start Date, Latest First, limit 1.
+   - **Get Details of Health Sample**: Value. Add two more for Unit and Start Date.
+   - **Format Date** on the Start Date: ISO 8601, with time.
+   - Optionally **Find Health Samples** where Type is Body Fat Percentage, latest one, and get its Value.
+   - Steps, once per device: **Find Health Samples** where Type is Steps, Source is the device, and Start Date
+     is in the last 8 days, grouped by Hour. Get each search's Value and Start Date, and **Format Date** the
+     Start Date as ISO 8601 with time. Shortcuts' grouped totals add up every device that counted, which the
+     Health app doesn't, so the server keeps the larger count for an hour both devices counted and adds up the
+     rest. It averages the 7 full days before the weigh-in. (Lists grouped by Day, `steps_7d`, or
+     `steps_watch_7d` and `steps_phone_7d` also work, less exactly.) Also the latest Height (Value and Unit) and,
+     if you log it, Waist Circumference.
+   - **Get Contents of URL**: `https://<weigh-in host>/weigh-in` (or `https://<web app host>/api/health/weigh-in`),
+     method POST, header `Authorization: Bearer <your token>`,
+     request body JSON with `kg` (the Value), `unit` (the Unit),
+     `at` (the formatted date), `steps_hourly` (the Watch's Values, a new line, then the iPhone's) and
+     `steps_hours` (their formatted Start Dates in the same order),
+     `height` and `height_unit`, and, if you added them, `fat`, `waist` and `waist_unit`. The answer lists the
+     days and steps it used, to compare with the Health app.
+3. Run it once by hand and allow Health access and the connection.
+4. In Automation, add one for when the scale's app **Is Closed**, set to **Run Immediately**, running "Send weigh-in".
+
+Weights land in the `weights` table, one row per person and moment, and the extras (daily steps averaged over the
+week, height, waist) in `health`. The page shows each person's latest weigh-in, the change since the one before,
+their steps a day, height and waist. A bad extra is dropped without losing the weight. Making a new token retires the old one.
+
 ## Run by hand
 
 ```sh
-auto-heijn --dry-run                          # what the server would add, changes nothing
-tail -f "$(brew --prefix)/var/log/auto-heijn.log"
+gezond --dry-run                              # what the server would add, changes nothing
+tail -f "$(brew --prefix)/var/log/gezond.log"
 python3 -m unittest                           # tests, from a checkout
 ```
 

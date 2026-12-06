@@ -1,4 +1,4 @@
-name = "auto-heijn"
+name = "gezond"
 pages_build_output_dir = "dist"
 compatibility_date = "2026-10-01"
 # Without this flag a same-zone fetch skips Access and Cloudflare's other edge rules.

@@ -197,3 +197,115 @@ fieldset p {
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+
+.token {
+  display: block;
+  word-break: break-all;
+  font-size: 0.95rem;
+  padding: 0.5rem;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.15);
+}
+
+.chips,
+.days {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.chips {
+  flex-wrap: wrap;
+}
+
+.days {
+  gap: 0.3rem;
+}
+
+.days button {
+  display: grid;
+  justify-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0.3rem 0;
+  line-height: 1.2;
+}
+
+.chips button {
+  padding: 0 0.65rem;
+}
+
+.days .today {
+  border-color: var(--accent);
+}
+
+[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+[aria-pressed="true"] .muted {
+  color: inherit;
+}
+
+h2 {
+  font-size: 1.25rem;
+  margin: 1.5rem 0 0.5rem;
+}
+
+h3 {
+  font-size: 1rem;
+  margin: 0 0 0.2rem;
+}
+
+.week p {
+  margin: 0.2rem 0 0.5rem;
+}
+
+.cook {
+  font-weight: 600;
+}
+
+.meals,
+.shop {
+  list-style: none;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.meals p {
+  margin: 0.15rem 0;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+summary {
+  font-weight: 600;
+  padding: 0.5rem 0;
+  cursor: pointer;
+}
+
+.notes {
+  padding-left: 1.2rem;
+  margin: 0;
+}
+
+.shop {
+  gap: 0.4rem;
+}
+
+.shop li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}

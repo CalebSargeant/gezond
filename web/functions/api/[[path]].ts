@@ -6,7 +6,9 @@ export interface Env {
 }
 
 const SESSION = "__Host-ah_session";
-const ROUTES = /^\/api\/(auth\/|recipes(\/|$))/;
+const ROUTES = /^\/api\/(auth\/|recipes(\/|$)|health(\/|$)|plan$)/;
+// The phone Shortcut signs weigh-ins with its own token; no other route gets an Authorization header through.
+const TOKEN_ROUTE = "/api/health/weigh-in";
 
 function cookieValue(cookies: string, name: string): string | undefined {
   for (const part of cookies.split(";")) {
@@ -38,6 +40,8 @@ export async function onRequest({ request, env }: { request: Request; env: Env }
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
+  const token = request.headers.get("authorization");
+  if (token && url.pathname === TOKEN_ROUTE) headers.set("authorization", token);
   const cookies = request.headers.get("cookie") ?? "";
   const session = cookieValue(cookies, SESSION);
   if (session) headers.set("cookie", `${SESSION}=${session}`);
@@ -63,6 +67,9 @@ export async function onRequest({ request, env }: { request: Request; env: Env }
   });
   const contentType = upstream.headers.get("content-type");
   if (contentType) response.set("content-type", contentType);
-  for (const cookie of upstream.headers.getSetCookie()) response.append("set-cookie", cookie);
+  // Access answers the service token with its own CF_Authorization, which would let the caller skip this Function.
+  for (const cookie of upstream.headers.getSetCookie()) {
+    if (cookie.startsWith(`${SESSION}=`)) response.append("set-cookie", cookie);
+  }
   return new Response(upstream.body, { status: upstream.status, headers: response });
 }

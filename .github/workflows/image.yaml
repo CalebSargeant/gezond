@@ -27,8 +27,8 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/calebsargeant/auto-heijn:${{ github.event.release.tag_name || github.ref_name }}
-            ghcr.io/calebsargeant/auto-heijn:latest
+            ghcr.io/calebsargeant/gezond:${{ github.event.release.tag_name || github.ref_name }}
+            ghcr.io/calebsargeant/gezond:latest
           labels: |
-            org.opencontainers.image.source=https://github.com/CalebSargeant/auto-heijn
+            org.opencontainers.image.source=https://github.com/CalebSargeant/gezond
             org.opencontainers.image.licenses=MIT

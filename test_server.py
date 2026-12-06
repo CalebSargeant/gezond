@@ -489,6 +489,10 @@ class PlanTiming(unittest.TestCase):
         server.put(con, "plan:tried", "2026-12-07")
         self.assertFalse(server.plan_due(con, saturday + datetime.timedelta(days=1)))
         self.assertFalse(server.plan_due(con, datetime.datetime(2026, 12, 9, 10)))
+        server.put(con, "plan:auto", "off")
+        self.assertFalse(server.plan_due(con, saturday + datetime.timedelta(days=7)))
+        server.put(con, "plan:auto", None)
+        self.assertTrue(server.plan_due(con, saturday + datetime.timedelta(days=7)))
 
     def test_deals_come_from_the_bonus_pages_for_that_week(self):
         def section(url, name, kind="NATIONAL"):
@@ -603,6 +607,15 @@ class Http(unittest.TestCase):
             urllib.request.urlopen(req, timeout=5)
         self.assertEqual(caught.exception.code, 401)
 
+    def test_every_route_the_web_app_uses_reaches_the_web_api(self):
+        paths = ["/api/auth/login/options", "/api/recipes", "/api/recipes/7", "/api/health", "/api/health/weigh-in",
+                 "/api/plan"]
+        with mock.patch.object(server, "web_api", return_value=(200, {"web": True}, [])) as web_api:
+            for path in paths:
+                with urllib.request.urlopen(self.url.replace("/api/sync", path), timeout=5) as resp:
+                    self.assertEqual(json.load(resp), {"web": True}, path)
+        self.assertEqual([c.args[1] for c in web_api.call_args_list], paths)
+
     def test_slack_clicks_need_slacks_signature(self):
         payload = {"actions": [{"action_id": "plan_add"}]}
         body = urllib.parse.urlencode({"payload": json.dumps(payload)}).encode()
@@ -669,6 +682,105 @@ class WebApp(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/recipes", cookie=cookie)[:2], (200, []))
         with mock.patch.dict(os.environ, {"HOUSEHOLD_EMAILS": "b@example.com"}):  # left the household
             self.assertEqual(self.call("GET", "/api/recipes", cookie=cookie)[0], 401)
+
+    def test_a_phone_shortcut_sends_weigh_ins_with_its_token(self):
+        cookie = self.session(server.start_session(self.con, "a@example.com"))
+        self.assertEqual(self.call("POST", "/api/health/token", {"person": "Sam"})[0], 401)  # needs a session
+        code, made, _ = self.call("POST", "/api/health/token", {"person": " Sam "}, cookie=cookie)
+        self.assertEqual((code, made["person"]), (200, "Sam"))
+        when = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).replace(microsecond=0)
+        at = when.astimezone(datetime.timezone(datetime.timedelta(hours=1))).isoformat()
+
+        def weigh(body, token=made["token"], **more):  # a Shortcut sends no Origin
+            return self.call("POST", "/api/health/weigh-in", body, origin="", Authorization=f"Bearer {token}", **more)
+        self.assertEqual(weigh({"kg": 110.4, "at": at}, token="wrong")[0], 401)
+        self.assertEqual(weigh({"kg": 110.4, "at": at}, proxy="forged")[0], 401)  # only through the Function
+        code, answer, _ = weigh({"kg": 110.4, "at": at, "fat": 31.5})
+        self.assertEqual((code, answer["saved"], answer["kg"]), (200, True, 110.4))
+        self.assertEqual(answer["got"], {"kg": "110.4", "at": repr(at), "fat": "31.5"})  # what the phone really sent
+        self.assertEqual(server.sql(self.con, "select fat from weights").fetchone(), (31.5,))
+        self.assertEqual(weigh({"kg": 110.4, "at": at, "fat": 0.302})[0], 200)  # a fraction, as Health may store it
+        self.assertEqual(server.sql(self.con, "select fat from weights").fetchone(), (30.2,))
+        self.assertEqual(weigh({"kg": "243.4", "unit": "lb", "at": at, "fat": "n/a"})[0], 200)  # replaced; fat dropped
+        for bad in ({"kg": "heavy", "at": at}, {"kg": 5, "at": at}, {"kg": 110, "at": at[:19]},
+                    {"kg": 110, "at": "1999-01-01T00:00:00+00:00"}, {"kg": 110}, ["kg", 110]):
+            self.assertEqual(weigh(bad)[0], 400, bad)
+        self.assertEqual(server.sql(self.con, "select person, kg, fat from weights").fetchall(), [("Sam", 110.4, None)])
+        earlier = (when - datetime.timedelta(days=7)).isoformat()
+        self.assertEqual(weigh({"kg": 111.2, "at": earlier, "fat": 32, "steps_7d": 35000, "height": 1.81,
+                                "height_unit": "m"})[0], 200)  # a week before, sent late
+        self.assertEqual(weigh({"kg": 110.4, "at": at, "steps_7d": "52500", "height": "182", "height_unit": "cm",
+                                "waist": 41, "waist_unit": "in"})[0], 200)
+        self.assertEqual(weigh({"kg": 110.4, "at": at, "steps_7d": "lots", "height": 9})[0], 200)  # extras dropped
+        code, status, _ = self.call("GET", "/api/health", cookie=cookie)
+        self.assertEqual(status, {"people": [{"person": "Sam", "last": when.isoformat(), "kg": 110.4, "fat": None,
+                                              "previous_kg": 111.2, "steps": 7500, "height_cm": 182.0,
+                                              "waist_cm": 104.1}]})
+        self.call("POST", "/api/health/token", {"person": "Sam"}, cookie=cookie)
+        self.assertEqual(weigh({"kg": 110, "at": at})[0], 401)  # a new token retires the old one
+
+    def test_weigh_ins_take_numbers_as_a_dutch_phone_writes_them(self):
+        self.assertEqual([server.number(v) for v in (80.5, "80,5", "80.5", " 80,50 ")], [80.5] * 4)
+        self.assertEqual([server.number(v, whole=True) for v in ("52.345", "52,345", "52345", "1.234.567", 52345.0)],
+                         [52345, 52345, 52345, 1234567, 52345])
+        for bad in ("1.080,5", "heavy", None):
+            with self.assertRaises((TypeError, ValueError)):
+                server.number(bad)
+        cookie = self.session(server.start_session(self.con, "a@example.com"))
+        token = self.call("POST", "/api/health/token", {"person": "Sam"}, cookie=cookie)[1]["token"]
+        at = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).replace(microsecond=0)
+        body = {"kg": "80,5", "at": at.isoformat(), "fat": "0,25", "steps_7d": "52.345", "height": "176,0"}
+        self.assertEqual(self.call("POST", "/api/health/weigh-in", body, origin="",
+                                   Authorization=f"Bearer {token}")[0], 200)
+        self.assertEqual(server.sql(self.con, "select kg, fat from weights").fetchall(), [(80.5, 25.0)])
+        self.assertEqual(dict(server.sql(self.con, "select kind, value from health").fetchall()),
+                         {"steps_day": 7478, "height_cm": 176.0})
+        devices = {**body, "steps_watch_7d": "35.012", "steps_phone_7d": "41.926", "steps_7d": "78.681"}
+        self.assertEqual(self.call("POST", "/api/health/weigh-in", devices, origin="",
+                                   Authorization=f"Bearer {token}")[0], 200)
+        self.assertEqual(server.sql(self.con, "select value from health where kind = 'steps_day'").fetchone(),
+                         (5989,))  # the larger device's week, never both added up
+        dates = [(at.date() - datetime.timedelta(days=d)).isoformat() for d in range(8, -1, -1)]  # 8 days ago to today
+        counts = ["6.426", "6.500", "5.385", "5.667", "7.813", "7.323", "4.808", "4.430", "408"]
+        grouped = {**body, "steps_daily": "\n".join(counts + ["3.000"]), "steps_dates": "\n".join(dates + [dates[-2]])}
+        code, answer, _ = self.call("POST", "/api/health/weigh-in", grouped, origin="", Authorization=f"Bearer {token}")
+        self.assertEqual((code, answer["steps_days"]), (200, dict(zip(dates[1:8], (6500, 5385, 5667, 7813, 7323, 4808,
+                                                                                    4430)))))
+        self.assertEqual(server.sql(self.con, "select value from health where kind = 'steps_day'").fetchone(),
+                         (5989,))  # the 7 full days before the weigh-in; a day sent twice keeps its larger count
+        # Each device's hours, the Watch's list then the iPhone's: an hour both counted keeps the larger count, and
+        # hours only one device counted (Watch alone, phone alone) both add to the day.
+        days = [at.date() - datetime.timedelta(days=d) for d in (3, 2, 1)]
+        watch = [(f"{d}T08:00:00+01:00", "1.000") for d in days] + [(f"{d}T09:00:00+01:00", "500") for d in days]
+        phone = [(f"{d}T08:00:00+01:00", "800") for d in days] + [(f"{d}T10:00:00+01:00", "700") for d in days]
+        hourly = {**body, "steps_hourly": "\n".join(n for _, n in watch + phone),
+                  "steps_hours": "\n".join(h for h, _ in watch + phone)}
+        code, answer, _ = self.call("POST", "/api/health/weigh-in", hourly, origin="", Authorization=f"Bearer {token}")
+        self.assertEqual((code, answer["steps_days"]), (200, {d.isoformat(): 2200 for d in days}))
+        self.assertEqual(server.sql(self.con, "select value from health where kind = 'steps_day'").fetchone(),
+                         (2200,))
+        code, answer, _ = self.call("POST", "/api/health/weigh-in", {**body, "kg": "106\n9"}, origin="",
+                                    Authorization=f"Bearer {token}")
+        self.assertEqual((code, answer["error"]), (400, "weight isn't a number: got '106\\n9'"))
+        self.assertEqual(answer["got"], {"kg": "'106\\n9'", "at": repr(at.isoformat()), "fat": "'0,25'",
+                                         "steps_7d": "'52.345'", "height": "'176,0'"})
+
+    def test_the_app_gets_this_week_and_next_from_the_planner(self):
+        for monday in ("2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21"):
+            server.put(self.con, "week:" + monday, {"monday": monday})
+        server.put(self.con, "plan:tried", "2026-12-07")
+        self.assertEqual(server.plan_weeks(self.con, datetime.date(2026, 12, 13)),
+                         [{"monday": "2026-12-07"}, {"monday": "2026-12-14"}])
+        self.assertEqual(server.plan_weeks(self.con, datetime.date(2026, 12, 14)),
+                         [{"monday": "2026-12-14"}, {"monday": "2026-12-21"}])
+        self.assertEqual(server.plan_weeks(self.con, datetime.date(2027, 1, 4)), [])
+        self.assertEqual(self.call("GET", "/api/plan")[0], 401)
+        cookie = self.session(server.start_session(self.con, "a@example.com"))
+        today = datetime.date.today()
+        server.put(self.con, "week:" + (today - datetime.timedelta(days=today.weekday())).isoformat(), {"now": 1})
+        code, got, _ = self.call("GET", "/api/plan", cookie=cookie)
+        self.assertEqual((code, got), (200, {"weeks": server.plan_weeks(self.con)}))
+        self.assertEqual(got["weeks"][0], {"now": 1})
 
     def test_enrol_then_sign_in_with_the_passkey(self):
         self.assertEqual(self.call("POST", "/api/auth/enroll/options", X_Viewer_Assertion="viewer-jwt")[0], 401)

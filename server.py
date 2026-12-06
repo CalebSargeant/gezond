@@ -53,6 +53,11 @@ SCHEMA = [
     " ts double precision)",
     "create table if not exists sessions (hash text primary key, email text, expires double precision,"
     " used double precision)",
+    "create table if not exists weights (person text, at double precision, kg double precision, fat double precision,"
+    " source text, ts double precision, primary key (person, at))",
+    "create table if not exists health_tokens (hash text primary key, person text, created double precision)",
+    "create table if not exists health (person text, at double precision, kind text, value double precision,"
+    " primary key (person, at, kind))",
     "create table if not exists challenges (id text primary key, challenge text, email text,"
     " expires double precision)",
 ]
@@ -553,9 +558,10 @@ def plan_week(today=None):
 
 
 def plan_due(con, now=None):
-    """A meal plan goes out once a weekend, from Saturday 09:00."""
+    """A meal plan goes out once a weekend, from Saturday 09:00, unless kv plan:auto is "off"."""
     now = now or datetime.datetime.now()
-    return now.weekday() >= 5 and now.hour >= 9 and get(con, "plan:tried") != plan_week(now.date())
+    return (now.weekday() >= 5 and now.hour >= 9 and get(con, "plan:tried") != plan_week(now.date())
+            and get(con, "plan:auto") != "off")
 
 
 def deals(monday):
@@ -1206,6 +1212,7 @@ class Limit:
 
 
 SIGN_INS = Limit(10)
+WEIGH_INS = Limit(30)
 
 
 def digest(token):
@@ -1322,10 +1329,178 @@ def passkey(con, route, headers, data):
     return 404, {"error": "not found"}, []
 
 
+def number(value, whole=False):
+    """A number as JSON, or as text in the phone's own locale: 80,5 for 80.5, and for counts 52.345 for 52345."""
+    if not isinstance(value, str):
+        return float(value)
+    text = value.strip().replace(" ", "").replace(" ", "")
+    if whole and re.fullmatch(r"\d{1,3}([.,]\d{3})+", text):
+        text = re.sub(r"[.,]", "", text)
+    return float(text.replace(",", "."))
+
+
+def measure(value, low, high, what):
+    try:
+        n = number(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what} isn't a number: got {value!r:.40}") from None  # so a Shortcut's owner can see why
+    if not low <= n <= high:
+        raise ValueError(f"{what} {n:g} is out of range")
+    return n
+
+
+def extra(value, unit, low, high, scale, whole=False):
+    """An optional reading from Health in its own unit, or None when it is missing or doesn't make sense."""
+    try:
+        n = number(value, whole) * scale.get(str(unit or "").strip().lower(), 1)
+    except (TypeError, ValueError):
+        return None
+    return round(n, 1) if low <= n <= high else None
+
+
+def weigh_in(headers, body):
+    """A weigh-in a phone Shortcut sends from Apple Health. Bearer token, no cookie, so no origin check."""
+    if not WEIGH_INS.allow(headers.get("X-Client-Ip", "")):
+        return 429, {"error": "too many weigh-ins, wait a minute"}, []
+    auth = headers.get("Authorization", "")
+    token = auth[7:].strip() if auth.startswith("Bearer ") else ""
+    data = None
+    try:
+        data = json.loads(body or b"{}")
+        if not isinstance(data, dict):
+            raise ValueError("send a JSON object")
+        with connect() as con:
+            row = sql(con, "select person from health_tokens where hash = %s", (digest(token),)).fetchone()
+            if not (token and row):
+                return 401, {"error": "unknown token"}, []
+            kg = measure(data.get("kg"), 1, 800, "weight")
+            if str(data.get("unit") or "kg").strip().lower() in ("lb", "lbs", "pound", "pounds"):
+                kg *= 0.45359237
+            kg = measure(kg, 20, 350, "weight")
+            try:  # Apple Health may give body fat as a fraction; a bad one never costs the weight
+                fat = number(data.get("fat"))
+                fat = round(fat * 100 if 0 < fat < 1 else fat, 1)
+                fat = fat if 2 <= fat <= 75 else None
+            except (TypeError, ValueError):
+                fat = None
+            when = datetime.datetime.fromisoformat(str(data.get("at") or "").strip().replace(" ", "T"))
+            if when.tzinfo is None:
+                raise ValueError("the time needs a time zone")
+            at = when.timestamp()
+            if not time.time() - 400 * 86400 <= at <= time.time() + 86400:
+                raise ValueError("the time is out of range")
+            sql(con, "insert into weights values (%s, %s, %s, %s, %s, %s) on conflict (person, at) do update set"
+                     " kg = excluded.kg, fat = excluded.fat, ts = excluded.ts",
+                (row[0], at, round(kg, 2), fat, "apple health", time.time()))
+            # Optional extras: the past 7 days' steps, height and waist. A bad one is dropped, never the weight.
+            # A Watch and an iPhone both count the same walks, and adding them counts those twice: take the larger.
+            # shortcut: a week split between the devices is undercounted, by the smaller one's own steps.
+            devices = [extra(data.get(k), None, 0, 700_000, {}, whole=True) for k in ("steps_watch_7d", "steps_phone_7d")]
+            week = max((n for n in devices if n is not None), default=None)
+            extras = {"steps_day": week if week is not None else extra(data.get("steps_7d"), None, 0, 700_000, {},
+                                                                       whole=True),
+                      "height_cm": extra(data.get("height"), data.get("height_unit"), 100, 230,
+                                         {"m": 100, "in": 2.54, "ft": 30.48}),
+                      "waist_cm": extra(data.get("waist"), data.get("waist_unit"), 40, 200, {"m": 100, "in": 2.54})}
+            if extras["steps_day"] is not None:
+                extras["steps_day"] = round(extras["steps_day"] / 7)
+            daily, days = daily_steps(data.get("steps_hourly", data.get("steps_daily")),
+                                      data.get("steps_hours", data.get("steps_dates")), when.date())
+            if daily is not None:
+                extras["steps_day"] = daily
+            for kind, value in extras.items():
+                if value is not None:
+                    sql(con, "insert into health values (%s, %s, %s, %s) on conflict (person, at, kind) do update set"
+                             " value = excluded.value", (row[0], at, kind, value))
+            con.commit()
+    except ValueError as e:
+        answer = {"error": str(e)}
+        if isinstance(data, dict):
+            answer["got"] = received(data)
+        return 400, answer, []
+    return 200, {"saved": True, "kg": round(kg, 2), "steps_days": days, "got": received(data)}, []
+
+
+def daily_steps(values, starts, before):
+    """(steps a day, {day: steps}) over the 7 days before `before`, from Shortcut steps searches grouped by hour or day.
+
+    Shortcuts writes a list into a text field one item per line, and its grouped totals add up every device that
+    counted. So each device is searched on its own and its list sent after the other's: a period (an hour, or a
+    day for dates without a time) that comes twice keeps the larger count, like the Health app picking one device
+    where both counted. Days missing at the window's edges are left out rather than counted as zero."""
+    def lines(v):
+        return v if isinstance(v, list) else [s for s in str(v or "").splitlines() if s.strip()]
+    values, starts = lines(values), lines(starts)
+    if not values or len(values) != len(starts):
+        return None, {}
+    periods = {}
+    try:
+        for value, start in zip(values, starts):
+            start, n = str(start).strip(), number(value, whole=True)
+            if "T" in start:
+                when = datetime.datetime.fromisoformat(start)
+                day, period = when.date(), (when.date(), when.hour)
+            else:
+                day = datetime.date.fromisoformat(start[:10])
+                period = (day, None)
+            if before - datetime.timedelta(days=7) <= day < before and 0 <= n <= 100_000:
+                periods[period] = max(periods.get(period, 0), n)
+    except (TypeError, ValueError):
+        return None, {}
+    days = {}
+    for (day, _), n in periods.items():
+        days[day.isoformat()] = days.get(day.isoformat(), 0) + n
+    return (round(sum(days.values()) / len(days)) if len(days) >= 3 else None), days
+
+
+def received(data):
+    """Each field as the phone sent it, cut short, so its owner can see which Shortcut step gave what."""
+    return {str(k)[:20]: repr(v)[:40] for k, v in list(data.items())[:12]}
+
+
+def health(con, method, route, data):
+    """Personal tokens for the weigh-in Shortcut, and each person's latest weigh-in with the one before, their
+    latest daily steps, height and waist."""
+    if route == "" and method == "GET":
+        people = {p: [] for (p,) in sql(con, "select person from health_tokens order by person").fetchall()}
+        for person, at, kg, fat in sql(con, "select person, at, kg, fat from weights order by at desc").fetchall():
+            if len(people.setdefault(person, [])) < 2:
+                people[person].append((at, kg, fat))
+        latest = {}
+        for person, kind, value in sql(con, "select person, kind, value from health order by at").fetchall():
+            latest.setdefault(person, {})[kind] = value
+        return 200, {"people": [{
+            "person": p, "last": datetime.datetime.fromtimestamp(w[0][0], datetime.timezone.utc).isoformat() if w else None,
+            "kg": w[0][1] if w else None, "fat": w[0][2] if w else None,
+            "previous_kg": w[1][1] if len(w) > 1 else None,
+            "steps": latest.get(p, {}).get("steps_day"), "height_cm": latest.get(p, {}).get("height_cm"),
+            "waist_cm": latest.get(p, {}).get("waist_cm")} for p, w in people.items()]}
+    if route == "token" and method == "POST":
+        person = " ".join(str(data.get("person") or "").split())[:40]
+        if not person:
+            raise ValueError("say whose phone this is")
+        token = secrets.token_urlsafe(24)
+        sql(con, "delete from health_tokens where person = %s", (person,))
+        sql(con, "insert into health_tokens values (%s, %s, %s)", (digest(token), person, time.time()))
+        con.commit()
+        return 200, {"person": person, "token": token}
+    return 404, {"error": "not found"}
+
+
+def plan_weeks(con, today=None):
+    """The planner's weeks for the app, from kv week:<monday>: the one running today and the next, if planned."""
+    today = today or datetime.date.today()
+    monday = (today - datetime.timedelta(days=today.weekday())).isoformat()
+    rows = sql(con, "select v from kv where k >= %s and k < %s order by k limit 2", ("week:" + monday, "week;"))
+    return [json.loads(v) for (v,) in rows.fetchall()]
+
+
 def web_api(method, path, headers, body):
     """The web app's API, which only its Pages Function reaches. Answers (status, body, extra headers)."""
     if not from_proxy(headers):
         return 401, {"error": "unauthorised"}, []
+    if path == "/api/health/weigh-in" and method == "POST":
+        return weigh_in(headers, body)
     if method != "GET" and headers.get("Origin") != ENV("APP_ORIGIN", ""):
         return 403, {"error": "wrong origin"}, []
     route = path.removeprefix("/api/auth/")
@@ -1348,6 +1523,11 @@ def web_api(method, path, headers, body):
             if path.startswith("/api/recipes"):
                 code, answer = recipe_book(con, method, path.removeprefix("/api/recipes").strip("/"), data)
                 return code, answer, fresh
+            if path.startswith("/api/health"):
+                code, answer = health(con, method, path.removeprefix("/api/health").strip("/"), data)
+                return code, answer, fresh
+            if path == "/api/plan" and method == "GET":
+                return 200, {"weeks": plan_weeks(con)}, fresh
             return 404, {"error": "not found"}, []
     except ValueError as e:
         return 400, {"error": str(e)}, []
@@ -1428,7 +1608,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, {"error": "no payload"})
             threading.Thread(target=on_click, args=(payload,), daemon=True).start()  # Slack waits 3 s at most
             return self.send(200, "", "text/plain")
-        if url.path.startswith(("/api/auth/", "/api/recipes")):  # the web app, which signs in with passkeys
+        if url.path.startswith(("/api/auth/", "/api/recipes", "/api/health", "/api/plan")):  # the web app and its Shortcut
             code, answer, headers = web_api(self.command, url.path, self.headers, self.body())
             return self.send(code, answer, headers=headers)
         if not self.authorised():

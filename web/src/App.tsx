@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import { ApiError, blank, call, payload, type Ceremony, type Draft, type Recipe } from "./api";
 import { assertionJSON } from "./credential";
+import { WeekView } from "./Week";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -65,8 +66,8 @@ function SignIn({ error, onSignedIn }: { error: string; onSignedIn: (email: stri
 
   return (
     <main className="page narrow">
-      <h1>Recipes</h1>
-      <p>The weekly meal plan builds on these first, the ones it used longest ago before the rest.</p>
+      <h1>Gezond</h1>
+      <p>The family's weekly meal plan, recipes and weigh-ins.</p>
       <button className="primary" type="button" disabled={busy} onClick={go}>
         Sign in with passkey
       </button>
@@ -85,6 +86,8 @@ function SignIn({ error, onSignedIn }: { error: string; onSignedIn: (email: stri
 function Book({ onSignedOut }: { onSignedOut: () => void }) {
   const [recipes, setRecipes] = useState<Recipe[] | null>(null);
   const [editing, setEditing] = useState<Draft | null>(null);
+  const [weighIns, setWeighIns] = useState(false);
+  const [tab, setTab] = useState<"plan" | "recipes">("plan");
   const [error, setError] = useState("");
 
   function fail(e: unknown) {
@@ -105,6 +108,7 @@ function Book({ onSignedOut }: { onSignedOut: () => void }) {
     call("POST", "/api/auth/logout").then(onSignedOut, fail);
   }
 
+  if (weighIns) return <WeighIns onBack={() => setWeighIns(false)} onFail={fail} />;
   if (editing) {
     return (
       <Editor
@@ -119,38 +123,58 @@ function Book({ onSignedOut }: { onSignedOut: () => void }) {
   }
   return (
     <main className="page">
-      <header className="bar">
-        <h1>Recipes</h1>
-        <button className="primary" type="button" onClick={() => setEditing(blank())}>
-          Add
+      <nav className="chips" aria-label="Sections">
+        <button type="button" aria-pressed={tab === "plan"} onClick={() => setTab("plan")}>
+          Meal plan
         </button>
-      </header>
+        <button type="button" aria-pressed={tab === "recipes"} onClick={() => setTab("recipes")}>
+          Recipes
+        </button>
+      </nav>
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
-      {recipes === null ? (
-        <p className="muted">Loading...</p>
-      ) : recipes.length === 0 ? (
-        <p className="muted">No recipes yet. Add the ones you like to cook, and the weekly meal plan uses them first.</p>
+      {tab === "plan" ? (
+        <WeekView onFail={fail} />
       ) : (
-        <ul className="list">
-          {recipes.map((recipe) => (
-            <li key={recipe.id}>
-              <button className="row" type="button" onClick={() => setEditing(recipe)}>
-                <span className="name">{recipe.name}</span>
-                <span className="muted">
-                  Serves {recipe.servings}, {recipe.used ? `last planned the week of ${recipe.used}` : "not planned yet"}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          <header className="bar">
+            <h1>Recipes</h1>
+            <button className="primary" type="button" onClick={() => setEditing(blank())}>
+              Add
+            </button>
+          </header>
+          {recipes === null ? (
+            <p className="muted">Loading...</p>
+          ) : recipes.length === 0 ? (
+            <p className="muted">No recipes yet. Add the ones you like to cook, and the weekly meal plan uses them first.</p>
+          ) : (
+            <ul className="list">
+              {recipes.map((recipe) => (
+                <li key={recipe.id}>
+                  <button className="row" type="button" onClick={() => setEditing(recipe)}>
+                    <span className="name">{recipe.name}</span>
+                    <span className="muted">
+                      Serves {recipe.servings},{" "}
+                      {recipe.used ? `last planned the week of ${recipe.used}` : "not planned yet"}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
-      <button className="link" type="button" onClick={signOut}>
-        Sign out
-      </button>
+      <div className="actions">
+        <button className="link" type="button" onClick={() => setWeighIns(true)}>
+          Weigh-ins from Apple Health
+        </button>
+        <button className="link" type="button" onClick={signOut}>
+          Sign out
+        </button>
+      </div>
     </main>
   );
 }
@@ -285,6 +309,121 @@ function Editor({
             </button>
           )}
         </div>
+      </form>
+    </main>
+  );
+}
+
+interface WeighIn {
+  person: string;
+  last: string | null;
+  kg: number | null;
+  fat: number | null;
+  previous_kg: number | null;
+  steps: number | null;
+  height_cm: number | null;
+  waist_cm: number | null;
+}
+
+interface HealthStatus {
+  people: WeighIn[];
+}
+
+const WHEN: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
+
+function latest(p: WeighIn): string {
+  if (!p.last || p.kg === null) return "no weigh-in yet";
+  const parts = [`${p.kg.toFixed(1)} kg`];
+  if (p.fat !== null) parts.push(`${p.fat.toFixed(1)}% body fat`);
+  parts.push(new Date(p.last).toLocaleString([], WHEN));
+  if (p.previous_kg !== null) {
+    const change = p.kg - p.previous_kg;
+    parts.push(`${change > 0 ? "+" : ""}${change.toFixed(1)} kg since the one before`);
+  }
+  if (p.steps !== null) parts.push(`${Math.round(p.steps).toLocaleString()} steps a day`);
+  if (p.waist_cm !== null) parts.push(`waist ${p.waist_cm.toFixed(0)} cm`);
+  if (p.height_cm !== null) parts.push(`${p.height_cm.toFixed(0)} cm tall`);
+  return parts.join(" · ");
+}
+
+function WeighIns({ onBack, onFail }: { onBack: () => void; onFail: (e: unknown) => void }) {
+  const [status, setStatus] = useState<HealthStatus | null>(null);
+  const [person, setPerson] = useState("");
+  const [made, setMade] = useState<{ person: string; token: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  function load() {
+    call<HealthStatus>("GET", "/api/health").then(setStatus, onFail);
+  }
+
+  useEffect(load, []);
+
+  function make(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    call<{ person: string; token: string }>("POST", "/api/health/token", { person: person.trim() })
+      .then((got) => {
+        setMade(got);
+        setCopied(false);
+        load();
+      }, onFail)
+      .finally(() => setBusy(false));
+  }
+
+  function copy() {
+    if (made) navigator.clipboard.writeText(made.token).then(() => setCopied(true), () => setCopied(false));
+  }
+
+  return (
+    <main className="page">
+      <form onSubmit={make}>
+        <header className="bar">
+          <h1>Weigh-ins</h1>
+          <button type="button" onClick={onBack}>
+            Back
+          </button>
+        </header>
+        <p className="muted">
+          Your scale's app saves each weigh-in to Apple Health. A Shortcut on your phone sends the newest one here when
+          you close the scale's app, and the meal plan sizes your food from it.
+        </p>
+        {status === null ? (
+          <p className="muted">Loading...</p>
+        ) : (
+          <ul className="list">
+            {status.people.map((p) => (
+              <li key={p.person}>
+                <span className="name">{p.person}</span>{" "}
+                <span className="muted">{latest(p)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <label>
+          Whose phone is this?
+          <input required maxLength={40} placeholder="First name" value={person} onChange={(e) => setPerson(e.target.value)} />
+        </label>
+        <div className="actions">
+          <button className="primary" type="submit" disabled={busy || !person.trim()}>
+            Make a token
+          </button>
+        </div>
+        {made && (
+          <>
+            <p>
+              The token for {made.person} shows only now. Making a new one stops this one working.
+            </p>
+            <p>
+              <code className="token">{made.token}</code>
+            </p>
+            <div className="actions">
+              <button type="button" onClick={copy}>
+                {copied ? "Copied" : "Copy token"}
+              </button>
+            </div>
+          </>
+        )}
       </form>
     </main>
   );
