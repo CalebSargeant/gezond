@@ -727,7 +727,7 @@ def household_people(con):
     text = get(con, "household") or ""
     known = get(con, "people") or {}
     if text and (known.get("from"), known.get("prompt")) != (text, PEOPLE):
-        found = llm(PEOPLE, text, model=PLAN_MODEL).get("people")
+        found = llm(PEOPLE, text, tokens=16000, timeout=300, model=PLAN_MODEL).get("people")
         known = {"from": text, "prompt": PEOPLE, "people": [p for p in found if isinstance(p, dict) and p.get("name")]
                  if isinstance(found, list) else []}
         put(con, "people", known)
@@ -1427,7 +1427,7 @@ def make_plan(con, note=""):
     turns = [plan_input(con, monday, targets, people, freezer, offers, note)]
     plan = r = None
     for _ in range(PLAN_ROUNDS):
-        answer = llm(PLAN, turns[-1], tokens=64000, timeout=600, model=PLAN_MODEL, history=turns[:-1], stream=True)
+        answer = llm(PLAN, turns[-1], tokens=128000, timeout=600, model=PLAN_MODEL, history=turns[:-1], stream=True)
         if answer.get("ok") is True and r and not r["problems"]:
             break
         if isinstance(answer.get("meals"), list) and isinstance(answer.get("batches"), dict):
