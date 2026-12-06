@@ -1241,22 +1241,29 @@ def report(r, targets):
     return "\n".join(out) + "\n\nProblems:\n" + ("\n".join(r["problems"]) or "none")
 
 
+def pieces(plan, item, g):
+    """(count, one, many) when g is close to a whole or half number of pieces, like 2 eggs; else None."""
+    piece = piece_of(plan, item)
+    if not piece:
+        return None
+    exact = g / piece[2]
+    n = round(exact * 2) / 2
+    return (n, piece[0], piece[1]) if n and abs(n - exact) <= 0.15 * exact else None
+
+
 def amount(plan, item, g):
     """An amount as a person reads it: 2 eggs, half a banana, 600 ml."""
-    piece = piece_of(plan, item)
-    if piece:
-        one, many, grams = piece
-        n = round(g / grams * 2) / 2
-        if n == 0:
-            return f"{g:,.0f} g"
-        if n == 0.5:
-            return f"half a {one}"
-        return f"{n:g} {one if n == 1 else many}" if n == int(n) else f"{n:.1f} {many}"
-    return f"{g:,.0f} {'ml' if item_info(plan, item).get('unit') == 'ml' else 'g'}"
+    count = pieces(plan, item, g)
+    if not count:
+        return f"{g:,.0f} {'ml' if item_info(plan, item).get('unit') == 'ml' else 'g'}"
+    n, one, many = count
+    if n == 0.5:
+        return f"half a {one}"
+    return f"{n:g} {one if n == 1 else many}" if n == int(n) else f"{n:.1f} {many}"
 
 
 def food(plan, item, g):
-    if piece_of(plan, item):
+    if pieces(plan, item, g):
         return amount(plan, item, g)
     return f"{item_info(plan, item).get('name') or item} {amount(plan, item, g)}"
 
