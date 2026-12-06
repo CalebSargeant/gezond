@@ -94,8 +94,9 @@ family's food and health, so follow every rule here, and work your numbers out b
 
 You get each person's kcal and protein a day (worked out from their weigh-ins), the household's own description
 (who eats, their routines, likes and budget: where it says something newer than these rules, follow it), its
-standing preferences, the saved recipes, the last three weeks' dinners, last week's meals, the freezer, a batch
-carried over from last week if there is one, AH's bonus deals for the week and a note for this week.
+standing preferences, the saved recipes, the last three weeks' dinners, last week's plan, the freezer, a batch
+carried over from last week if there is one, AH's bonus deals for the week and a note for this week. Start from
+last week's plan: keep the routines and the amounts that met the targets, and change what should vary.
 
 Targets
 - Every day, each person within 8% of their kcal, adults at 90% of their protein or more, and never under a floor.
@@ -974,20 +975,6 @@ def carried_batch(last, monday):
     return None
 
 
-def last_meals(last):
-    """Last week's breakfasts, lunches and snacks per person, so the ones who like variety get it."""
-    seen = {}
-    for day, meal, dish, batch, who in plan_rows(last):
-        if meal in ("dinner", "next monday", "last week"):
-            continue
-        for person, food in who.items():
-            if person != "Freezer":
-                label = dish or (", ".join(food) if isinstance(food, dict) else str(batch))
-                seen.setdefault((person, meal), {}).setdefault(label, []).append(day)
-    return "\n".join(f"{person} {meal}: " + "; ".join(f"{label} ({', '.join(days)})" for label, days in dishes.items())
-                     for (person, meal), dishes in seen.items())
-
-
 def plan_input(con, monday, targets, people, freezer, offers, note):
     """What the planner gets: each person's targets, the household, its recipes, the last weeks and the deals."""
     mon = datetime.date.fromisoformat(monday)
@@ -1014,7 +1001,8 @@ def plan_input(con, monday, targets, people, freezer, offers, note):
             + f'\n\nThe household: {get(con, "household") or "(not given)"}\n\nPreferences:\n{prefs}\n\n'
             f"Saved recipes, least recently planned first:\n{recipe_lines(recipes(con), budget=40000)}\n\n"
             "The last three weeks' dinners:\n" + ("\n".join(recent) or "(none)")
-            + "\n\nLast week's meals:\n" + (last_meals(last) or "(none)")
+            + "\n\nLast week's plan:\n" + (json.dumps({k: v for k, v in last.items() if k != "monday"},
+                                                    ensure_ascii=False) if last else "(none)")
             + "\n\nIn the freezer: " + (", ".join(f"{g:.0f} g {i}" for i, g in freezer.items()) or "nothing")
             + "\n\nCarried over from last week: " + (json.dumps(carry, ensure_ascii=False) if carry else "nothing")
             + f"\n\nNote for this week: {note or '(none)'}\n\nAH's bonus deals that week:\n"

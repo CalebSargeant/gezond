@@ -453,6 +453,7 @@ class MealPlan(unittest.TestCase):
                      "The household: Sam is losing weight.", "- Optimel for kwark",
                      "1. Chicken Stew (serves 4, last planned never): 500 g kipfilet",
                      "In the freezer: 200 g rundergehakt", "Note for this week: more fish",
+                     "Last week's plan:\n(none)",
                      "Vlees: AH Kipfilet: 1 EURO KORTING"):
             self.assertIn(text, first)
         self.assertEqual(plans[1][2], [first, json.dumps(self.week(red=600), ensure_ascii=False)])
@@ -506,7 +507,6 @@ class MealPlan(unittest.TestCase):
         carry = server.carried_batch(server.get(self.con, "plan:last"), "2026-12-07")
         self.assertEqual((carry["id"], carry["eaten_last_week"], carry["batch"]["portions"]), ("stew", 11.2, 12.8))
         self.assertIsNone(server.carried_batch(server.get(self.con, "plan:last"), "2026-12-14"))
-        self.assertIn("Kim breakfast: Kwark (Mon, Tue, Wed, Thu, Fri, Sat, Sun)", server.last_meals(last))
 
     def test_a_long_recipe_book_shrinks_instead_of_losing_recipes(self):
         book = [{"name": f"Dish {n}", "servings": 4, "used": "", "ingredients": [
