@@ -1249,7 +1249,7 @@ def amount(plan, item, g):
         return f"{g:,.0f} {'ml' if item_info(plan, item).get('unit') == 'ml' else 'g'}"
     n, one, many = count
     if n == 0.5:
-        return f"half a {one}"
+        return f"half {'an' if one[:1].lower() in 'aeiou' else 'a'} {one}"
     return f"{n:g} {one if n == 1 else many}" if n == int(n) else f"{n:.1f} {many}"
 
 
