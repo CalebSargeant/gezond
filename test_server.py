@@ -436,6 +436,18 @@ class MealPlan(unittest.TestCase):
         self.assertEqual(clean["problems"], [])
         self.assertAlmostEqual(clean["eaten"]["Sam"]["Mon"][0], 500 + 16900 / 11.2)
 
+    def test_the_check_wants_full_protein_variety_and_no_names_in_dishes(self):
+        plan = self.week()
+        plan["meals"][0]["dish"] = "Kwark (Kim: a smaller bowl)"
+        plan["items"]["magere kwark"]["name"] = "quark for Kim"
+        targets = {"Sam": dict(self.TARGETS["Sam"], protein=320, variety=True), "Kim": self.TARGETS["Kim"]}
+        r = server.check(plan, server.look_up(self.con, server.plan_foods(plan), None), targets, {})
+        for problem in ("Sam Mon: 314 g protein vs 320", "Mon breakfast: give each person their own row",
+                        "magere kwark: its name says who it's for", "Sam: 1 different breakfasts this week",
+                        "Sam: 0 different lunches this week"):
+            self.assertTrue(any(p.startswith(problem) for p in r["problems"]), problem)
+        self.assertFalse(any(p.startswith("Kim:") for p in r["problems"]))  # Kim didn't ask for variety
+
     def test_a_week_is_planned_checked_fixed_and_posted(self):
         server.put(self.con, "household", "Sam is losing weight. Kim is two and Bo is a baby.")
         server.preferences(self.con, add="Optimel for kwark")

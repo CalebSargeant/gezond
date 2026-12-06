@@ -100,14 +100,15 @@ carried over from last week if there is one, AH's bonus deals for the week and a
 last week's plan: keep the routines and the amounts that met the targets, and change what should vary.
 
 Targets
-- Every day, each person within 8% of their kcal, adults at 90% of their protein or more, and never under a floor.
+- Every day, each person within 8% of their kcal, adults at their full protein or more, and never under a floor.
 - Reach the targets with portions (each person's share of a shared dish, bread, yoghurt, fruit), not by changing
   the household's routines.
 - Children never diet. A young child's plate has half their share of the meat, with more vegetables, rice or pasta.
 
 Routines
 - Keep to the household's routines: someone who has the same breakfast or lunch every day gets exactly that.
-  People who like variety get breakfasts, lunches and snacks that change from last week's.
+  Someone who likes variety gets at least 4 different breakfasts and 5 different lunches in the week, and snacks
+  that change too, all different from last week's.
 - A young child has three meals, a toetje after dinner, milk before bed, and at most two snacks a day: one fruit or
   vegetable and one dairy or grain, from the Schijf van Vijf only (no sweets, biscuits, crisps or juice). Less
   salt, and spreadable cheese rather than slices. Grapes, cherry tomatoes and mini mozzarella balls quartered
@@ -163,6 +164,8 @@ Answer with the week as JSON only, in this shape:
 - Grams are as sold: raw meat, dry pasta and rice, drained tins. Millilitres count as grams.
 - A meal row with a batch gives each person their portions of it instead of foods (for example 1.35, 1.55 and 0.55
   for one dinner). A batch's portions are all the portions its rows take, Freezer rows included.
+- People who eat different things at a meal get a row each. Dishes and food names say what the food is, never who
+  it's for, in lower case except names and brands (Greek yoghurt, Weet-Bix, ISO100).
 - Every food used anywhere is in items once, with the kinds that apply (none is an empty list). per100 is your best
   estimate; AH's own label replaces it when there is one. A food counted in pieces at the table, such as eggs or
   bananas, has piece, which also counts the packs of a food sold by the piece. buy gives the packs only where neither
@@ -181,7 +184,7 @@ ones, and leave out what it doesn't say. Answer with JSON only:
              after small children>, "lose_kg_week": <0 unless losing weight>,
              "diet_from": "<YYYY-MM-DD they start losing weight, if that's later>", "goal_kg": <goal weight>,
              "goal_fat": <goal body fat %>, "breastfeeding": <share of a baby's milk this person gives from the
-             breast, 0 to 1>}]}"""
+             breast, 0 to 1>, "variety": <true when they like variety in their breakfasts and lunches>}]}"""
 STALE = 7 * 86400  # prices and bonuses change weekly, so a pick older than this is made again
 TICKS = {"shopping_trolley", "white_check_mark", "heavy_check_mark", "+1"}
 NUTRIENTS = {"ENER-": "energy", "PRO-": "protein", "FAT": "fat", "CHOAVL": "carbs", "SUGAR-": "sugar"}
@@ -747,7 +750,7 @@ def person_facts(p):
         return None
     if not name:
         return None
-    out = {"name": name, "born": born, "on_feet": p.get("on_feet") is True,
+    out = {"name": name, "born": born, "on_feet": p.get("on_feet") is True, "variety": p.get("variety") is True,
            "breastfeeding": min(positive(p.get("breastfeeding")) or 0, 1)}
     if p.get("sex") in ("male", "female"):
         out["sex"] = p["sex"]
@@ -918,7 +921,7 @@ def week_targets(con, monday, people):
             continue
         if t:
             out[p["name"]] = dict(zip(("kcal", "protein", "floor", "why"), t), child=age < 4,
-                                  milk=bool(p.get("breastfeeding")))
+                                  milk=bool(p.get("breastfeeding")), variety=bool(p.get("variety")))
             if len(raw) > len(h["weights"]):
                 out[p["name"]]["why"] += f", ignored {len(raw) - len(h['weights'])} weigh-ins far from the rest"
     put(con, "offsets", offsets)
@@ -1137,6 +1140,25 @@ def check(plan, look, targets, freezer):
             else:
                 problems[f"{day} {meal}: {person} needs foods in grams, or portions of a batch"] = None
 
+    named = re.compile(r"\b(" + "|".join(re.escape(n) for n in targets) + r")\b", re.I) if targets else None
+    meals_of = defaultdict(list)  # (person, meal, day) -> what they ate
+    for day, meal, dish, batch, who in plan_rows(plan):
+        if named and named.search(dish):
+            problems[f"{day} {meal}: give each person their own row and leave names out of the dish ({dish!r})"] = None
+        for person, share in who.items():
+            meals_of[(person, meal, day)].append(dish or batch or ", ".join(sorted(share if isinstance(share, dict)
+                                                                                   else ())))
+    days_of = defaultdict(set)  # (person, meal) -> the different things they ate
+    for (person, meal, day), labels in meals_of.items():
+        days_of[(person, meal)].add(tuple(sorted(labels)))
+    for item, info in (plan.get("items") or {}).items():
+        if named and isinstance(info, dict) and named.search(str(info.get("name") or "")):
+            problems[f"{item}: its name says who it's for ({info.get('name')!r}); say only what it is"] = None
+    for name, t in targets.items():
+        for meal, least in (("breakfast", 4), ("lunch", 5)):
+            if t.get("variety") and len(days_of[(name, meal)]) < least:
+                problems[f"{name}: {len(days_of[(name, meal)])} different {meal}{'es' if meal == 'lunch' else 's'} "
+                         f"this week; someone who likes variety gets at least {least}"] = None
     for b in values:
         if abs(used[b] - portions[b]) > 0.05:
             problems[f"batch {b}: {used[b]:.2f} portions eaten or set aside of {portions[b]:g}"] = None
@@ -1147,7 +1169,7 @@ def check(plan, look, targets, freezer):
                 problems[f"{name} {d}: {k:.0f} kcal, under the {t['floor']} floor"] = None
             if abs(k - t["kcal"]) > 0.08 * t["kcal"]:
                 problems[f"{name} {d}: {k:.0f} kcal vs {t['kcal']}"] = None
-            if t["protein"] and p < 0.9 * t["protein"]:
+            if t["protein"] and p < t["protein"] - 0.5:
                 problems[f"{name} {d}: {p:.0f} g protein vs {t['protein']}"] = None
 
     health = {}
@@ -1314,7 +1336,7 @@ def app_week(monday, plan, r, targets, warnings):
         for day, meal, dish, batch, who in rows:
             for person in (q for q in people if day == code and q in who):
                 text, k, p = part(dish, batch, who, person)
-                if meal == "dinner" and day not in cook:
+                if batch and meal == "dinner" and day not in cook:
                     text += " (last night's)"
                 if batch:
                     text += serve(meal, day, batch, who)
