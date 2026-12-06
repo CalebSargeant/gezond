@@ -640,10 +640,18 @@ def plan_week(today=None):
 
 
 def plan_due(con, now=None):
-    """A meal plan goes out once a weekend, from Saturday 09:00, unless kv plan:auto is "off"."""
+    """A meal plan goes out once a weekend, from Saturday 09:00, unless kv plan:auto is "off".
+
+    One that started and never finished, because the server restarted mid-plan, gets one more go two hours on.
+    """
     now = now or datetime.datetime.now()
-    return (now.weekday() >= 5 and now.hour >= 9 and get(con, "plan:tried") != plan_week(now.date())
-            and get(con, "plan:auto") != "off")
+    week = plan_week(now.date())
+    if now.weekday() < 5 or now.hour < 9 or get(con, "plan:auto") == "off":
+        return False
+    started = get(con, "plan:started") or {}
+    return get(con, "plan:tried") != week or (
+        started.get("week") == week and get(con, "plan:done") != week and get(con, "plan:retried") != week
+        and now.timestamp() - started.get("at", 0) > 7200)
 
 
 def deals(monday):
@@ -1414,6 +1422,7 @@ def post_week(con, monday, plan, r, targets, data, warnings):
         if n in numbers or (saved["source"] or "").rstrip("/").lower() in urls:
             sql(con, "update recipes set used = %s where id = %s", (monday, saved["id"]))
     put(con, "plan:last", dict(plan, monday=monday))
+    put(con, "plan:done", monday)
     put(con, "stock", {"after": monday, "freezer": {i: positive(g) for i, g in (plan.get("freezer_after") or {}).items()
                                                     if positive(g)}})
     con.commit()
@@ -1427,7 +1436,10 @@ def make_plan(con, note=""):
     the week passes. Then the week goes in the app and its shopping list to Slack.
     """
     monday = plan_week()
+    if get(con, "plan:tried") == monday:
+        put(con, "plan:retried", monday)
     put(con, "plan:tried", monday)
+    put(con, "plan:started", {"week": monday, "at": time.time()})
     with LOCK:  # AH rotates the refresh token, so refresh one at a time
         try:
             token = user_token(con)
@@ -1485,6 +1497,8 @@ def start_plan(note=""):
         except Exception as e:  # nobody else would hear of it
             log(f"meal plan failed: {e!r}")
             slack(f"Making the meal plan failed ({e}). Post `plan` to try again.")
+            with connect() as con:  # told, so it isn't tried again by itself
+                put(con, "plan:done", plan_week())
         finally:
             _planning.release()
 

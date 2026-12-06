@@ -598,6 +598,19 @@ class PlanTiming(unittest.TestCase):
         server.put(con, "plan:auto", None)
         self.assertTrue(server.plan_due(con, saturday + datetime.timedelta(days=7)))
 
+    def test_a_plan_cut_off_by_a_restart_gets_one_more_go(self):
+        con = fresh_db(self)
+        saturday = datetime.datetime(2026, 12, 12, 9, 30)
+        server.put(con, "plan:tried", "2026-12-14")
+        server.put(con, "plan:started", {"week": "2026-12-14", "at": saturday.timestamp()})
+        self.assertFalse(server.plan_due(con, saturday + datetime.timedelta(hours=1)))  # may still be running
+        self.assertTrue(server.plan_due(con, saturday + datetime.timedelta(hours=3)))  # it never finished
+        server.put(con, "plan:retried", "2026-12-14")
+        self.assertFalse(server.plan_due(con, saturday + datetime.timedelta(hours=6)))  # once only
+        server.put(con, "plan:retried", None)
+        server.put(con, "plan:done", "2026-12-14")
+        self.assertFalse(server.plan_due(con, saturday + datetime.timedelta(hours=3)))  # posted, or failed and said so
+
     def test_deals_come_from_the_bonus_pages_for_that_week(self):
         def section(url, name, kind="NATIONAL"):
             return {"url": url, "description": name, "bonusType": kind}
