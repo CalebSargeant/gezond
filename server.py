@@ -115,8 +115,6 @@ ones, and leave out what it doesn't say. Answer with JSON only:
 {"people": [{"name": "...", "sex": "male" or "female", "born": "YYYY-MM-DD", "age": <years, if born isn't given>,
              "height_cm": <number>, "weight_kg": <number>, "lose_kg_week": <0 unless losing weight>,
              "diet_from": "<YYYY-MM-DD they start losing weight, if they haven't yet>",
-             "on_feet": <true when their days keep them moving, such as looking after small children>,
-             "sessions": <training sessions a week, such as lifting or running>,
              "breastfeeding": <share of a baby's milk this person gives from the breast, 0 to 1>}]}"""
 ESTIMATE = """You get numbered foods as Dutch search words. Give each one's typical energy and protein per 100 g
 as sold. Answer with JSON only: {"per100": [[<kcal>, <protein g>], ...]}, one pair per line in order."""
@@ -631,7 +629,8 @@ def meals(days):
     return "\n\n".join(f'*{d["day"]}*\n' + "\n".join(meal_line(m) for m in d["meals"]) for d in days)
 
 
-def number(value):
+def positive(value):
+    """A plausible amount (above 0, below 100,000) from the model's JSON, or None."""
     try:
         n = float(value)
     except (TypeError, ValueError):
@@ -644,9 +643,9 @@ def tidy_meal(m, saved):
     return {"meal": str(m.get("meal") or "").lower(), "dish": " ".join(str(m.get("dish") or "").split()),
             "for": " ".join(str(m["for"]).split()) if m.get("for") else None,
             "saved": int(n) if n.isdigit() and 1 <= int(n) <= saved else None,
-            "ingredients": [{"item": " ".join(str(i["item"]).lower().split()), "grams": number(i.get("grams"))}
+            "ingredients": [{"item": " ".join(str(i["item"]).lower().split()), "grams": positive(i.get("grams"))}
                             for i in m.get("ingredients") or []
-                            if isinstance(i, dict) and i.get("item") and number(i.get("grams"))]}
+                            if isinstance(i, dict) and i.get("item") and positive(i.get("grams"))]}
 
 
 CHILD_KCAL = ((1, None), (4, 1000), (9, 1400), (14, 1800))  # (under this age, kcal a day); None is milk only
@@ -656,14 +655,14 @@ def years(person, today):
     try:
         born = datetime.date.fromisoformat(str(person.get("born")))
     except ValueError:
-        return number(person.get("age"))
+        return positive(person.get("age"))
     return today.year - born.year - ((today.month, today.day) < (born.month, born.day))
 
 
 def need(person, today):
     """(kcal, protein g) a day, protein None for a child, or None for a baby on milk only.
 
-    Mifflin-St Jeor times activity, plus milk made, less the weight to lose. A breastfeeding mother loses at
+    Mifflin-St Jeor times 1.2 (training and steps are never eaten back), plus milk made, less the weight to lose. A breastfeeding mother loses at
     most 0.5 kg a week and eats at least 1,800 kcal, nobody goes under 1,500 (men) or 1,200 (women) kcal,
     and children never diet. Protein is 1.8 g per kg up to the weight at BMI 25.
     """
@@ -673,18 +672,24 @@ def need(person, today):
         if age < under:
             return (kcal, None) if kcal else None
     male = person.get("sex") == "male"
-    kg = number(person.get("weight_kg")) or (85 if male else 70)
-    cm = number(person.get("height_cm")) or (178 if male else 165)
-    milk = min(number(person.get("breastfeeding")) or 0, 1)
-    active = (1.3 if person.get("on_feet") is True else 1.2) + 0.035 * min(number(person.get("sessions")) or 0, 10)
-    burn = (10 * kg + 6.25 * cm - 5 * age + (5 if male else -161)) * active + 500 * milk
+    kg = positive(person.get("weight_kg")) or (85 if male else 70)
+    cm = positive(person.get("height_cm")) or (178 if male else 165)
+    milk = min(positive(person.get("breastfeeding")) or 0, 1)
+    burn = (10 * kg + 6.25 * cm - 5 * age + (5 if male else -161)) * 1.2 + 500 * milk
     try:
         waiting = datetime.date.fromisoformat(str(person.get("diet_from"))) > today
     except ValueError:
         waiting = False
-    pace = 0 if waiting else min(number(person.get("lose_kg_week")) or 0, 0.5 if milk else 1)
+    pace = 0 if waiting else min(positive(person.get("lose_kg_week")) or 0, 0.5 if milk else 1)
     kcal = max(burn - pace * 1100, 1800 if milk else 1500 if male else 1200) if pace else burn
     return round(kcal, -1), round(1.8 * min(kg, 25 * (cm / 100) ** 2) + (20 if milk else 0))
+
+
+def planned_targets(con):
+    """{name: (kcal, protein)} from the newest week the planner stored, which counts weigh-ins, goals and diet dates."""
+    row = sql(con, "select v from kv where k like %s order by k desc limit 1", ("week:%",)).fetchone()
+    return {str(p["name"]).strip().lower(): (p["kcal"], p.get("protein"))
+            for p in (json.loads(row[0]) if row else {}).get("people") or []}
 
 
 def household_people(con):
@@ -791,7 +796,9 @@ def make_plan(con, note=""):
     prefs = "\n".join(f"- {p}" for p in preferences(con)) or "(none)"
     saved = recipes(con)
     today = datetime.date.fromisoformat(monday)
-    eaters = [(p["name"], *n) for p in household_people(con) if (n := need(p, today))]
+    planned = planned_targets(con)
+    eaters = [(p["name"], *n) for p in household_people(con)
+              if (n := planned.get(str(p["name"]).strip().lower()) or need(p, today))]
     daily = "\n".join(f"- {name}: about {kcal:,.0f} kcal" + (f" and {protein} g protein" if protein else ", a child")
                       for name, kcal, protein in eaters) or "(not known)"
     answer = llm(PLAN, f'Household: {get(con, "household") or "(not given)"}\nPreferences:\n{prefs}\n'

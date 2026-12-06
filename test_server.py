@@ -390,19 +390,25 @@ class MealPlan(unittest.TestCase):
         self.assertEqual(lines[2], "3. Dish 3 (serves 4, last planned never): item 0, item 1, item 2, item 3, item 4 …")
 
     SAM = {"name": "Sam", "sex": "male", "born": "1990-05-01", "height_cm": 180, "weight_kg": 110,
-           "lose_kg_week": 0.5, "sessions": 3}
+           "lose_kg_week": 0.5}
     ALEX = {"name": "Alex", "sex": "female", "born": "1991-06-01", "height_cm": 165, "weight_kg": 80,
-            "lose_kg_week": 0.5, "on_feet": True, "sessions": 3, "breastfeeding": 0.67}
+            "lose_kg_week": 0.5, "breastfeeding": 0.67}
 
     def test_targets_follow_what_each_person_needs(self):
         monday = datetime.date(2026, 12, 7)
-        self.assertEqual(server.need(self.SAM, monday), (2130, 146))
-        self.assertEqual(server.need(self.ALEX, monday), (1890, 143))
+        self.assertEqual(server.need(self.SAM, monday), (1910, 146))
+        self.assertEqual(server.need(self.ALEX, monday), (1800, 143))
         self.assertEqual(server.need(dict(self.ALEX, weight_kg=60, lose_kg_week=1), monday), (1800, 128))
         self.assertEqual(server.need({"name": "Kim", "born": "2024-01-01", "lose_kg_week": 1}, monday), (1000, None))
         self.assertIsNone(server.need({"name": "Bo", "born": "2026-10-01"}, monday))
         self.assertEqual(server.need({"sex": "male", "weight_kg": "about 90"}, monday), (2150, 143))
-        self.assertEqual(server.need(dict(self.SAM, diet_from="2026-12-21"), monday), (2680, 146))  # not yet
+        self.assertEqual(server.need(dict(self.SAM, diet_from="2026-12-21"), monday), (2460, 146))  # not yet
+
+    def test_targets_come_from_the_planners_newest_week(self):
+        server.put(self.con, "week:2026-11-30", {"people": [{"name": "Sam", "kcal": 2000, "protein": 150}]})
+        server.put(self.con, "week:2026-12-07", {"people": [{"name": "Sam", "kcal": 1860, "protein": 144},
+                                                            {"name": "Kim", "kcal": 1000, "protein": None}]})
+        self.assertEqual(server.planned_targets(self.con), {"sam": (1860, 144), "kim": (1000, None)})
 
     def test_shared_meals_scale_to_what_the_week_needs(self):
         days = [{"day": "Monday", "meals": [
@@ -423,8 +429,8 @@ class MealPlan(unittest.TestCase):
         self.also = [{"item": "Luiers", "amount": "1 pak"}, "zeep"]
         server.make_plan(self.con)
         server.make_plan(self.con)
-        self.assertIn("What each person should eat a day:\n- Sam: about 2,130 kcal and 146 g protein\n"
-                      "- Alex: about 1,890 kcal and 143 g protein\n- Kim: about 1,000 kcal, a child\n",
+        self.assertIn("What each person should eat a day:\n- Sam: about 1,910 kcal and 146 g protein\n"
+                      "- Alex: about 1,800 kcal and 143 g protein\n- Kim: about 1,000 kcal, a child\n",
                       self.prompts[server.PLAN])
         self.assertEqual(self.prompts[server.ESTIMATE], "1. olijfolie\n2. drakenfruit\n3. zeekraal")
         # one day can't feed a week, so the shared meals grow by the most allowed and Kim's own snacks stay put
@@ -432,7 +438,7 @@ class MealPlan(unittest.TestCase):
         self.assertIn("4. 300 g drakenfruit: AH Mango (1 st)\n5. 1 pak luiers: AH Luiers maat 5", self.prompts[server.PACKS])
         self.assertRegex(self.posts[-1][0], r"^A day this week: Sam [\d,]+ kcal and about \d+ g protein; Alex [\d,]+ "
                                             r"kcal and about \d+ g protein; Kim [\d,]+ kcal\. Split every shared meal: "
-                                            r"Sam 43%, Alex 38%, Kim 20%\.\n\n\*Monday\*\nDinner: Chicken stir-fry · "
+                                            r"Sam 41%, Alex 38%, Kim 21%\.\n\n\*Monday\*\nDinner: Chicken stir-fry · "
                                             r"kipfilet 1500 g")
         self.assertEqual(server.get(self.con, "people")["from"], "Sam and Alex lose weight; Kim is two, Bo is a baby")
         self.assertEqual(self.counts[server.PEOPLE], 1)  # read once, kept while the text stays the same

@@ -137,10 +137,11 @@ dinner and snacks for each day, built around next week's AH bonus deals, which A
 - To stop the Saturday plan, for example when the week's list is posted another way, set the kv key
   `plan:auto` to `"off"`. `plan` still makes one when asked.
 - The plan follows what `household` says about the people, their goals and how much they want to cook.
-  For each adult it works out what to eat a day from sex, birth date, height, weight, how active they are,
-  any weight to lose a week (and from when) and breastfeeding, so give those, even rough ones. Mifflin-St
-  Jeor sets the burn; weight loss takes at most 1 kg a week off it, or 0.5 kg and never under 1,800 kcal
-  while breastfeeding. Children get a usual amount for their age, and babies on milk are left out.
+  Each person's kcal and protein a day come from the newest week in `week:<monday>` when it lists them.
+  Otherwise it works them out from sex, birth date, height, weight, any weight to lose a week (and from
+  when) and breastfeeding, so give those, even rough ones: Mifflin-St Jeor times 1.2 (training and steps
+  are never eaten back), less at most 1 kg a week, or 0.5 kg and never under 1,800 kcal while
+  breastfeeding. Children get a usual amount for their age, and babies on milk are left out.
 - Every meal lists its ingredients in grams. When it knows what people need, it counts each one from AH's
   own nutrition label (or an estimate where AH has none), scales the shared meals so the week adds up, and
   the thread starts with what each person gets a day and how to split each shared meal. Food only one
