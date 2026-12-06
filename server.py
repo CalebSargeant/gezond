@@ -86,7 +86,7 @@ pick is null when no candidate is the thing on the list; then give search words 
 sure is false when the entry is ambiguous or no candidate clearly fits."""
 PLAN_MODEL = ENV("PLAN_MODEL", "claude-opus-5-5")
 PLAN_EFFORT = ENV("PLAN_EFFORT", "high")  # planning is arithmetic and rules, so it gets more thought
-PLAN_ROUNDS = 5  # the first plan and up to four rounds of fixes
+PLAN_ROUNDS = 8  # the first plan and up to seven rounds of fixes and product checks
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 AISLES = ("Fruit and veg", "Meat, fish and meat-free", "Dairy and eggs", "Bread, grains and pasta", "Tins and jars",
           "Frozen", "Snacks", "Drinks", "Other")
@@ -1445,7 +1445,7 @@ def make_plan(con, note=""):
     warnings = jumps(con, monday, targets, people)
     freezer = (get(con, "stock") or {}).get("freezer") or {}
     turns = [plan_input(con, monday, targets, people, freezer, offers, note)]
-    plan = r = None
+    plan = r = passed = None
     for _ in range(PLAN_ROUNDS):
         answer = llm(PLAN, turns[-1], tokens=128000, timeout=600, model=PLAN_MODEL, history=turns[:-1], stream=True,
                      effort=PLAN_EFFORT)
@@ -1455,11 +1455,15 @@ def make_plan(con, note=""):
             plan = answer
             foods = [i for i in plan_foods(plan) if not item_info(plan, i).get("outside_ah")]
             r = check(plan, look_up(con, foods, token), targets, freezer)
+            if not r["problems"]:
+                passed = plan, r
         elif plan is None:
             raise ValueError("the planner sent no plan")
         turns += [json.dumps(answer, ensure_ascii=False), REVIEW + "\n\n" + report(r, targets)]
     if r["problems"]:
-        raise ValueError("the plan still had problems after its checks: " + "; ".join(r["problems"][:3]))
+        if not passed:  # a later revision can break a week that passed; then the one that passed goes out
+            raise ValueError("the plan still had problems after its checks: " + "; ".join(r["problems"][:3]))
+        plan, r = passed
     post_week(con, monday, plan, r, targets, app_week(monday, plan, r, targets, warnings), warnings)
 
 

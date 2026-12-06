@@ -510,6 +510,14 @@ class MealPlan(unittest.TestCase):
         self.assertEqual((self.calls, server.get(self.con, "week:2026-12-07")), ([], None))
         self.assertEqual(server.get(self.con, "plan:tried"), "2026-12-07")  # not tried again every minute
 
+    def test_a_week_that_passed_goes_out_when_a_later_revision_breaks_it(self):
+        server.put(self.con, "household", "Sam and Kim")
+        self.answers = [self.week()] + [self.week(skip="Tue")] * server.PLAN_ROUNDS
+        server.make_plan(self.con)
+        week = server.get(self.con, "week:2026-12-07")
+        self.assertEqual(len([m for m in week["days"][1]["meals"] if m["meal"] == "Breakfast"]), 1)  # Tuesday kept it
+        self.assertEqual(self.calls[0][0], "chat.postMessage")
+
     def test_last_weeks_sunday_batch_is_carried_into_monday(self):
         last = self.week()
         last["batches"]["stew"]["portions"] = 12.8
