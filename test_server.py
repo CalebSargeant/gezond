@@ -268,26 +268,36 @@ class Llm(unittest.TestCase):
 
 
 class MealPlan(unittest.TestCase):
+    MON = datetime.date(2026, 12, 7)
+    SAM = {"name": "Sam", "sex": "male", "born": "1990-05-01", "height_cm": 180, "weight_kg": 110,
+           "lose_kg_week": 0.5, "goal_kg": 82, "goal_fat": 15}
+    ALEX = {"name": "Alex", "sex": "female", "born": "1991-06-01", "height_cm": 165, "weight_kg": 80, "on_feet": True,
+            "lose_kg_week": 0.5, "diet_from": "2026-12-21", "goal_kg": 60, "goal_fat": 22, "breastfeeding": 0.67}
     PICKS = {"kipfilet": {"id": 1, "label": "AH Kipfilet (500 g)", "sure": True},
-             "kipdijfilet": {"id": 1, "label": "AH Kipfilet (500 g)", "sure": True},
              "magere kwark": {"id": 2, "label": "AH Magere kwark (1 kg)", "sure": True},
-             "drakenfruit": {"id": 3, "label": "AH Mango (1 st)", "sure": False},
-             "zeekraal": {"id": None, "label": "no match", "sure": False},
-             "luiers": {"id": 4, "label": "AH Luiers maat 5", "sure": True}}
+             "zalmfilet": {"id": 3, "label": "AH Zalmfilet (250 g)", "sure": False},
+             "eieren": {"id": 4, "label": "AH Scharreleieren (30 stuks)", "sure": True},
+             "rundergehakt": {"id": 5, "label": "AH Rundergehakt (500 g)", "sure": True},
+             "zeekraal": {"id": None, "label": "no match", "sure": False}}
+    TARGETS = {"Sam": {"kcal": 2000, "protein": 150, "floor": 1500, "why": "test", "child": False, "milk": False},
+               "Kim": {"kcal": 1000, "protein": None, "floor": None, "why": "age 2", "child": True, "milk": False}}
 
     def setUp(self):
         self.con = fresh_db(self)
-        self.calls, self.posts, self.prompts, self.lines, self.puts, self.saved = [], [], {}, {}, [], {}
-        self.people, self.snacker, self.counts, self.also = [], None, {}, []
+        self.calls, self.posts, self.prompts, self.lines, self.puts, self.answers = [], [], [], {}, [], []
         self.facts = {1: {"energy": "538.0 kJ (128.0 kcal)", "protein": "19.0 g"},
                       2: {"energy": "50.0 kcal (209.0 kJ)", "protein": "9.0 g"}}
-        now = [{"id": 1, "label": "AH Kipfilet (500 g)", "price": 4.99},
-               {"id": 2, "label": "AH Magere kwark (1 kg)", "price": 2.49}]
+        now = [{"id": 1, "label": "AH Kipfilet (500 g)", "price": 4.99, "bonus": "1 EURO KORTING", "until": "2026-12-13"},
+               {"id": 2, "label": "AH Magere kwark (1 kg)", "price": 2.49},
+               {"id": 3, "label": "AH Zalmfilet (250 g)", "price": 5.49},
+               {"id": 4, "label": "AH Scharreleieren (30 stuks)", "price": 6.99},
+               {"id": 5, "label": "AH Rundergehakt (500 g)", "price": 5.99}]
         for patch in (mock.patch.object(server, "WRITE", True),
                       mock.patch.object(server, "plan_week", return_value="2026-12-07"),
                       mock.patch.object(server, "deals", return_value=["Vlees: AH Kipfilet: 1 EURO KORTING"]),
                       mock.patch.object(server, "product", side_effect=lambda con, name, token=None: self.PICKS[name]),
-                      mock.patch.object(server, "products_by_id", return_value=now),
+                      mock.patch.object(server, "products_by_id", side_effect=lambda ids: [h for h in now
+                                                                                          if h["id"] in ids]),
                       mock.patch.object(server, "nutrition", side_effect=lambda ids: {i: self.facts[i] for i in ids
                                                                                      if i in self.facts}),
                       mock.patch.object(server, "llm", side_effect=self.llm),
@@ -305,25 +315,11 @@ class MealPlan(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def llm(self, system, prompt, **_):
-        self.prompts[system] = prompt
-        self.counts[system] = self.counts.get(system, 0) + 1
-        if system is server.PACKS:
-            return {"packs": [2, 1, 2]}
+    def llm(self, system, prompt, **kw):
+        self.prompts.append((system, prompt, list(kw.get("history") or ())))
         if system is server.PEOPLE:
-            return {"people": self.people}
-        if system is server.ESTIMATE:
-            return {"per100": [[900, 0], [60, 1]]}
-
-        def meal(name, dish, *items, who=None):
-            return {"meal": name, "dish": dish, "for": who, "saved": self.saved.get(name),
-                    "ingredients": [{"item": item, "grams": grams} for item, grams in items]}
-        return {"days": [{"day": "Monday", "meals": [
-            meal("dinner", "Chicken stir-fry", ("kipfilet", 1000), ("Kipdijfilet", "400"), ("olijfolie", 20)),
-            meal("lunch", "Leftover stir-fry"),
-            meal("breakfast", "Kwark with berries", ("magere kwark", 2000), ("honing", "a bit")),
-            meal("snacks", "Dragon fruit", ("drakenfruit", 300), ("zeekraal", 50), who=self.snacker)]}],
-                "pantry": ["Olijfolie"], "also": self.also}
+            return {"people": [self.SAM, {"name": "Kim", "born": "2024-01-01"}, {"name": "Bo", "born": "2026-10-01"}]}
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
 
     def slack_call(self, method, body=None, query=None):
         self.calls.append((method, body))
@@ -337,49 +333,180 @@ class MealPlan(unittest.TestCase):
         for pid, qty in quantities.items():
             self.lines[pid] = self.lines.get(pid, 0) + qty
 
-    def test_a_plan_is_posted_with_every_product_ticked(self):
-        server.put(self.con, "household", "two adults losing weight")
+    @staticmethod
+    def week(skip=None, red=0):
+        """Sam and Kim: kwark every morning and a chicken stew with salmon every night."""
+        stew = {"kipfilet": 13125, "zalmfilet": 50, **({"rundergehakt": red} if red else {})}
+        return {"cook": ["Mon"],
+                "batches": {"stew": {"dish": "Chicken stew", "portions": 11.2, "carried": False, "ingredients": stew}},
+                "recipes": [{"day": "Mon", "batch": "stew", "title": "Chicken Stew", "url": "https://example.com/stew",
+                             "by": "Someone", "saved": 1, "changes": "Less salt.", "schedule": "Every night."}],
+                "meals": [{"days": [d for d in server.DAYS if d != skip], "meal": "breakfast", "dish": "Kwark",
+                           "batch": None, "who": {"Sam": {"magere kwark": 1000}, "Kim": {"magere kwark": 200}}},
+                          {"days": list(server.DAYS), "meal": "dinner", "dish": "", "batch": "stew",
+                           "who": {"Sam": 1.0, "Kim": 0.6}}],
+                "items": {"kipfilet": {"name": "chicken breast", "aisle": "Meat, fish and meat-free", "kind": ["meat"]},
+                          "zalmfilet": {"name": "salmon", "aisle": "Meat, fish and meat-free", "per100": [200, 20],
+                                        "kind": ["fish", "oily fish"]},
+                          "magere kwark": {"name": "quark", "aisle": "Dairy and eggs"},
+                          "rundergehakt": {"name": "beef mince", "aisle": "Meat, fish and meat-free",
+                                           "per100": [250, 18], "kind": ["meat"]}},
+                "pantry": [], "buy": {}, "freezer_used": {}, "freezer_after": {"kipfilet": 375},
+                "notes": ["Freeze the chicken."]}
+
+    def test_targets_follow_the_weigh_ins_and_never_count_exercise(self):
+        mon, cut = self.MON, datetime.date(2026, 12, 21)
+        self.assertEqual(server.target(self.SAM, {}, mon, 0)[:3], (1910, 148, 1500))
+        self.assertEqual(server.target(self.SAM, {"weights": [[0, 105]], "steps_day": 12000}, mon, 0)[:3],
+                         (1850, 148, 1500))
+        self.assertEqual(server.target(self.ALEX, {}, mon, 0)[:3], (2280, 128, 1800))  # her diet hasn't started
+        self.assertEqual(server.target(self.ALEX, {}, cut, 0)[:3], (1800, 128, 1800))
+        self.assertEqual(server.target(self.ALEX, {}, cut, -400)[0], 1800)  # never under the floor
+        self.assertEqual(server.target(dict(self.ALEX, breastfeeding=0), {}, cut, 0)[:3], (1390, 108, 1200))
+        self.assertEqual(server.target({"born": "2024-01-01"}, {}, mon, 0)[:3], (1000, None, None))
+        self.assertIsNone(server.target({"born": "2026-10-01"}, {}, mon, 0))
+
+        def fats(*readings):  # one a week before mon, the newest first
+            return [[datetime.datetime.combine(mon - datetime.timedelta(days=3 + 7 * n), datetime.time(7),
+                                               server.UTC).timestamp(), fat] for n, fat in enumerate(readings)]
+        sam = {"weights": [[0, 105]]}
+        self.assertEqual(server.target(self.SAM, dict(sam, fats=fats(30, 30, 30)), mon, 0)[1], 156)  # 105 x 0.7 / 0.85
+        self.assertEqual(server.target(self.SAM, dict(sam, fats=fats(30)), mon, 0)[1], 148)  # one reading isn't enough
+        self.assertEqual(server.target(self.SAM, {"weights": [[0, 81]]}, mon, 0)[0], 2110)  # at the goal: no cut
+        self.assertEqual(server.target(self.SAM, {"weights": [[0, 90]], "fats": fats(14, 14, 14)}, mon, 0)[:2],
+                         (2220, 164))
+        self.assertEqual(round(server.goal_weight(self.ALEX, 52, 165, 40)[0], 1), 50.4)  # never below BMI 18.5
+
+    def test_the_weigh_in_trend_corrects_the_target_once_a_week(self):
+        def weekly(start, kgs):
+            return [[datetime.datetime.combine(start + datetime.timedelta(weeks=n), datetime.time(7),
+                                               server.UTC).timestamp(), kg] for n, kg in enumerate(kgs)]
+        slow = weekly(self.MON, [110, 109.9, 109.8, 109.7, 109.6])
+        self.assertAlmostEqual(server.trend(slow, self.MON), -0.1)
+        self.assertIsNone(server.trend(slow[:3], self.MON))
+        offsets = {}
+        for week in (datetime.date(2027, 1, 11), datetime.date(2027, 1, 11), datetime.date(2027, 1, 18)):
+            self.assertEqual(server.correct("Sam", self.SAM, slow, offsets, week), -150)  # once, then new weigh-ins
+        fast = weekly(datetime.date(2026, 12, 21), [80, 79.3, 78.6, 77.9])
+        self.assertEqual(server.correct("Alex", self.ALEX, fast, offsets, datetime.date(2027, 1, 18)), 150)
+        self.assertEqual(server.correct("Alex", self.ALEX, fast, {}, datetime.date(2026, 12, 14)), 0)  # not yet
+        self.assertEqual(server.plausible(slow + weekly(self.MON, [12.4])), slow)  # a toddler on the scale
+
+    def test_week_targets_use_the_weigh_ins_and_say_what_is_missing(self):
+        server.sql(self.con, "insert into weights (person, at, kg) values (%s, %s, %s)", ("sam", 0, 105))
+        people = [server.person_facts(p) for p in (self.SAM, {"name": "Kim", "born": "2024-01-01"},
+                                                   {"name": "Ann", "born": "1990-01-01"}, {"name": "No date"})]
+        self.assertIsNone(people[3])
+        targets, problems = server.week_targets(self.con, self.MON, people[:3])
+        self.assertEqual({n: (t["kcal"], t["protein"], t["child"]) for n, t in targets.items()},
+                         {"Sam": (1850, 148, False), "Kim": (1000, None, True)})
+        self.assertEqual(problems, ["Ann's targets need their weight kg in the household text"])
+        server.put(self.con, "week:2026-11-30", {"monday": "2026-11-30", "people": [
+            {"name": "Sam", "kcal": 2200}, {"name": "Kim", "kcal": 1000}]})
+        warnings = server.jumps(self.con, "2026-12-07", targets, people[:2])
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].startswith("Check Sam's numbers: the target moved from 2,200 to 1,850 kcal"))
+
+    def test_foods_count_for_the_health_rules_by_their_kind_and_name(self):
+        plan = {"items": {"kipgehakt": {"kind": ["meat"]}}}
+        self.assertEqual(server.kinds(plan, "kipgehakt"), {"meat"})
+        self.assertEqual(server.kinds(plan, "rundergehakt"), {"meat", "red"})
+        self.assertEqual(server.kinds(plan, "vegetarisch gehakt"), set())
+        self.assertEqual(server.kinds(plan, "hamsterchef pannenkoekjes"), set())
+        self.assertEqual(server.kinds(plan, "achterham"), {"meat", "processed"})
+        self.assertEqual(server.kinds(plan, "tonijn in water"), {"fish", "tuna"})
+
+    def test_the_check_finds_what_to_fix(self):
+        plan = self.week(skip="Tue", red=600)
+        plan["meals"] += [{"days": ["Wed"], "meal": "lunch", "dish": "Eggs", "batch": None,
+                           "who": {"Sam": {"eieren": 110}, "Bo": {"eieren": 55}}},
+                          {"days": ["Thu"], "meal": "snack", "dish": "", "batch": None, "who": {"Sam": {"zeekraal": 50}}}]
+        plan["items"] |= {"eieren": {"name": "eggs", "piece": ["egg", "eggs", 55], "per100": [140, 12]},
+                          "zeekraal": {"name": "samphire", "per100": [20, 2]}}
+        r = server.check(plan, server.look_up(self.con, server.plan_foods(plan), None), self.TARGETS, {})
+        for problem in ("Sam Tue: 1643 kcal vs 2000", "Kim Mon: 1086 kcal vs 1000", "Wed lunch: Bo isn't someone",
+                        "Sam: red meat 375 g, over 250", "Kim: red meat 112 g, over 50", "no AH product for zeekraal"):
+            self.assertTrue(any(p.startswith(problem) for p in r["problems"]), problem)
+        self.assertFalse(any(p.startswith("Kim Tue") for p in r["problems"]))  # 986 kcal is within 8%
+        self.assertEqual({ln["item"]: ln["packs"] for ln in r["lines"]},
+                         {"kipfilet": 27, "zalmfilet": 1, "rundergehakt": 2, "magere kwark": 8, "eieren": 1})
+        self.assertEqual(r["lines"][1]["source"], "estimate")  # salmon has no AH label here
+        clean = server.check(self.week(), server.look_up(self.con, server.plan_foods(self.week()), None),
+                             self.TARGETS, {})
+        self.assertEqual(clean["problems"], [])
+        self.assertAlmostEqual(clean["eaten"]["Sam"]["Mon"][0], 500 + 16900 / 11.2)
+
+    def test_a_week_is_planned_checked_fixed_and_posted(self):
+        server.put(self.con, "household", "Sam is losing weight. Kim is two and Bo is a baby.")
         server.preferences(self.con, add="Optimel for kwark")
+        server.recipe_book(self.con, "POST", "", {"name": "Chicken Stew", "servings": 4, "source":
+                                                   "https://example.com/stew", "ingredients": [
+                                                       {"item": "kipfilet", "amount": "500 g"}]})
+        server.put(self.con, "stock", {"after": "2026-11-30", "freezer": {"rundergehakt": 200}})
+        self.answers = [self.week(red=600), self.week(), {"ok": True}]
         server.make_plan(self.con, "more fish")
-        for text in ("Household: two adults losing weight", "- Optimel for kwark", "Note for this week: more fish",
+        plans = [p for p in self.prompts if p[0] is server.PLAN]
+        self.assertEqual(len(plans), 3)
+        first = plans[0][1]
+        for text in ("- Sam: 1,910 kcal and 148 g protein a day, never under 1,500 kcal (110.0 kg",
+                     "- Kim: 1,000 kcal a day, a young child of 2", "- Bo: a baby on milk, not planned",
+                     "The household: Sam is losing weight.", "- Optimel for kwark",
+                     "1. Chicken Stew (serves 4, last planned never): 500 g kipfilet",
+                     "In the freezer: 200 g rundergehakt", "Note for this week: more fish",
                      "Vlees: AH Kipfilet: 1 EURO KORTING"):
-            self.assertIn(text, self.prompts[server.PLAN])
-        self.assertIn("What each person should eat a day:\n(not known)", self.prompts[server.PLAN])
-        self.assertIn("1. 1000 g kipfilet: AH Kipfilet (500 g)\n2. 400 g kipdijfilet", self.prompts[server.PACKS])
-        self.assertNotIn(server.ESTIMATE, self.prompts)  # nothing to size to, so nothing is counted
+            self.assertIn(text, first)
+        self.assertEqual(plans[1][2], [first, json.dumps(self.week(red=600), ensure_ascii=False)])
+        self.assertTrue(plans[1][1].startswith(server.REVIEW))
+        self.assertIn("Sam: red meat 375 g, over 250", plans[1][1])
+        self.assertIn("Problems:\nnone", plans[2][1])
         method, body = self.calls[0]
         self.assertEqual(method, "chat.postMessage")
-        boxes = body["blocks"][1]["elements"][0]
-        self.assertEqual(boxes["options"], boxes["initial_options"])
-        self.assertEqual([o["text"]["text"] for o in boxes["options"]],
-                         ["3× AH Kipfilet (500 g) €14.97", "2× AH Magere kwark (1 kg) €4.98",
-                          "1× AH Mango (1 st)?"])
-        self.assertIn("3 products, about €19.95", body["blocks"][0]["text"]["text"])
-        self.assertIn("marked ? are best guesses", body["blocks"][0]["text"]["text"])
-        self.assertIn("Check you have: olijfolie\nNo AH product found, so left out: zeekraal",
-                      body["blocks"][2]["elements"][0]["text"])
-        self.assertEqual(self.posts, [(
-            "*Monday*\nDinner: Chicken stir-fry · kipfilet 1000 g, kipdijfilet 400 g, olijfolie 20 g\n"
-            "Lunch: Leftover stir-fry\nBreakfast: Kwark with berries · magere kwark 2000 g\n"
-            "Snacks: Dragon fruit · drakenfruit 300 g, zeekraal 50 g", "P1")])
+        self.assertIn("3 products, about €162.63", body["blocks"][0]["text"]["text"])
+        self.assertEqual([o["text"]["text"] for o in body["blocks"][1]["elements"][0]["options"]],
+                         ["27× AH Kipfilet (500 g) €134.73", "1× AH Zalmfilet (250 g)? €5.49",
+                          "9× AH Magere kwark (1 kg) €22.41"])
+        self.assertEqual([e["action_id"] for e in body["blocks"][-1]["elements"]], ["plan_add", "plan_again"])
+        thread = self.posts[0][0]
+        self.assertTrue(thread.startswith("A day this week: Sam 1,910 kcal and 148 g protein; Kim 1,000 kcal.\n"))
+        self.assertIn("*Dinners*\nMon: Chicken stew\nTue: Chicken stew (last night's)\n", thread)
+        self.assertIn("The offer prices on chicken breast run until Sunday 13 December.", thread)
+        week = server.get(self.con, "week:2026-12-07")
+        meals = {m["meal"]: m["people"] for m in week["days"][1]["meals"]}
+        self.assertEqual(meals["Breakfast"][0]["text"], "Kwark: quark 1,000 g")
+        self.assertEqual(meals["Dinner"][0]["text"], "Chicken stew (last night's): serve Sam 62%, Kim 38%")
+        self.assertEqual(week["days"][0]["meals"][1]["people"][1]["text"],
+                         "Chicken stew: put 86% in the fridge for tomorrow, then serve Sam 62%, Kim 38% of the rest")
+        self.assertEqual(week["recipes"][0]["split"], [{"name": "Sam", "kcal": 1509, "protein": 224},
+                                                       {"name": "Kim", "kcal": 905, "protein": 134}])
+        self.assertEqual([a["aisle"] for a in week["shopping"]], ["Meat, fish and meat-free", "Dairy and eggs"])
+        self.assertEqual(week["shopping"][0]["items"][0]["for"], "chicken breast, need 13,125 g")
+        self.assertEqual((week["notes"], week["people"][0]), (["Freeze the chicken."],
+                                                              {"name": "Sam", "kcal": 1910, "protein": 148}))
         self.assertEqual(server.get(self.con, "plan")["ts"], "P1")
+        self.assertEqual([r["used"] for r in server.recipes(self.con)], ["2026-12-07"])
+        self.assertEqual(server.get(self.con, "stock"), {"after": "2026-12-07", "freezer": {"kipfilet": 375}})
+        self.assertEqual(server.get(self.con, "plan:last")["monday"], "2026-12-07")
+        self.assertEqual(server.get(self.con, "people")["from"], "Sam is losing weight. Kim is two and Bo is a baby.")
 
-    def test_saved_recipes_come_first_and_rotate(self):
-        _, stew = server.recipe_book(self.con, "POST", "", {
-            "name": "Stew", "servings": 4, "ingredients": [{"item": "rundvlees", "amount": "500 g"}], "steps": "Stew it."})
-        _, soup = server.recipe_book(self.con, "POST", "", {
-            "name": "Soup", "servings": 2, "ingredients": [{"item": "linzen", "amount": "250 g"}],
-            "source": "https://example.com/soup"})
-        server.sql(self.con, "update recipes set used = '2026-11-23' where id = %s", (stew["id"],))
-        self.saved = {"dinner": 1, "lunch": "9"}  # there is no recipe 9, so the lunch is the planner's own
-        server.make_plan(self.con)
-        self.assertIn("Saved recipes, least recently planned first:\n"
-                      "1. Soup (serves 2, last planned never): 250 g linzen\n"
-                      "2. Stew (serves 4, last planned 2026-11-23): 500 g rundvlees", self.prompts[server.PLAN])
-        self.assertIn("Dinner: Chicken stir-fry (saved recipe)", self.posts[0][0])
-        self.assertIn("From your saved recipes: Soup\n", self.calls[0][1]["blocks"][2]["elements"][0]["text"])
-        self.assertEqual({r["name"]: r["used"] for r in server.recipes(self.con)},
-                         {"Stew": "2026-11-23", "Soup": "2026-12-07"})
+    def test_a_week_that_never_passes_its_checks_is_not_posted(self):
+        server.put(self.con, "household", "Sam and Kim")
+        self.answers = [self.week(skip="Tue")]
+        with self.assertRaisesRegex(ValueError, "still had problems.*Sam Tue"):
+            server.make_plan(self.con)
+        self.assertEqual(len([p for p in self.prompts if p[0] is server.PLAN]), server.PLAN_ROUNDS)
+        self.assertEqual((self.calls, server.get(self.con, "week:2026-12-07")), ([], None))
+        self.assertEqual(server.get(self.con, "plan:tried"), "2026-12-07")  # not tried again every minute
+
+    def test_last_weeks_sunday_batch_is_carried_into_monday(self):
+        last = self.week()
+        last["batches"]["stew"]["portions"] = 12.8
+        last["meals"].append({"days": ["Sun"], "meal": "next monday", "dish": "", "batch": "stew",
+                              "who": {"Freezer": 1.6}})
+        server.put(self.con, "plan:last", dict(last, monday="2026-11-30"))
+        carry = server.carried_batch(server.get(self.con, "plan:last"), "2026-12-07")
+        self.assertEqual((carry["id"], carry["eaten_last_week"], carry["batch"]["portions"]), ("stew", 11.2, 12.8))
+        self.assertIsNone(server.carried_batch(server.get(self.con, "plan:last"), "2026-12-14"))
+        self.assertIn("Kim breakfast: Kwark (Mon, Tue, Wed, Thu, Fri, Sat, Sun)", server.last_meals(last))
 
     def test_a_long_recipe_book_shrinks_instead_of_losing_recipes(self):
         book = [{"name": f"Dish {n}", "servings": 4, "used": "", "ingredients": [
@@ -389,72 +516,23 @@ class MealPlan(unittest.TestCase):
         self.assertTrue(lines[0].endswith("100 g item 7"))  # the first fits in full
         self.assertEqual(lines[2], "3. Dish 3 (serves 4, last planned never): item 0, item 1, item 2, item 3, item 4 …")
 
-    SAM = {"name": "Sam", "sex": "male", "born": "1990-05-01", "height_cm": 180, "weight_kg": 110,
-           "lose_kg_week": 0.5}
-    ALEX = {"name": "Alex", "sex": "female", "born": "1991-06-01", "height_cm": 165, "weight_kg": 80,
-            "lose_kg_week": 0.5, "breastfeeding": 0.67}
-
-    def test_targets_follow_what_each_person_needs(self):
-        monday = datetime.date(2026, 12, 7)
-        self.assertEqual(server.need(self.SAM, monday), (1910, 146))
-        self.assertEqual(server.need(self.ALEX, monday), (1800, 143))
-        self.assertEqual(server.need(dict(self.ALEX, weight_kg=60, lose_kg_week=1), monday), (1800, 128))
-        self.assertEqual(server.need({"name": "Kim", "born": "2024-01-01", "lose_kg_week": 1}, monday), (1000, None))
-        self.assertIsNone(server.need({"name": "Bo", "born": "2026-10-01"}, monday))
-        self.assertEqual(server.need({"sex": "male", "weight_kg": "about 90"}, monday), (2150, 143))
-        self.assertEqual(server.need(dict(self.SAM, diet_from="2026-12-21"), monday), (2460, 146))  # not yet
-
-    def test_targets_come_from_the_planners_newest_week(self):
-        server.put(self.con, "week:2026-11-30", {"people": [{"name": "Sam", "kcal": 2000, "protein": 150}]})
-        server.put(self.con, "week:2026-12-07", {"people": [{"name": "Sam", "kcal": 1860, "protein": 144},
-                                                            {"name": "Kim", "kcal": 1000, "protein": None}]})
-        self.assertEqual(server.planned_targets(self.con), {"sam": (1860, 144), "kim": (1000, None)})
-
-    def test_shared_meals_scale_to_what_the_week_needs(self):
-        days = [{"day": "Monday", "meals": [
-            {"meal": "dinner", "dish": "Pasta", "for": None, "saved": None,
-             "ingredients": [{"item": "pasta", "grams": 15000}]},
-            {"meal": "snacks", "dish": "Pouches", "for": "kim", "saved": None,
-             "ingredients": [{"item": "knijpfruit", "grams": 700}]}]}]
-        sized = server.size(days, [("Sam", 2000, 150), ("Kim", 1000, None)],
-                            {"pasta": (100, 10), "knijpfruit": (100, 0)})
-        self.assertEqual([i["grams"] for m in days[0]["meals"] for i in m["ingredients"]], [20300, 700])
-        self.assertEqual({n: (round(v["share"], 2), round(v["kcal"]), v["protein"] and round(v["protein"]))
-                          for n, v in sized.items()}, {"Sam": (0.69, 2000, 200), "Kim": (0.31, 1000, None)})
-
-    def test_a_plan_is_sized_to_what_everyone_needs(self):
-        server.put(self.con, "household", "Sam and Alex lose weight; Kim is two, Bo is a baby")
-        self.people, self.snacker = [self.SAM, self.ALEX, {"name": "Kim", "born": "2024-01-01"},
-                                     {"name": "Bo", "born": "2026-10-01"}], "Kim"
-        self.also = [{"item": "Luiers", "amount": "1 pak"}, "zeep"]
+    def post_a_week(self):
+        server.put(self.con, "household", "Sam and Kim")
+        self.answers = [self.week(), {"ok": True}]
         server.make_plan(self.con)
-        server.make_plan(self.con)
-        self.assertIn("What each person should eat a day:\n- Sam: about 1,910 kcal and 146 g protein\n"
-                      "- Alex: about 1,800 kcal and 143 g protein\n- Kim: about 1,000 kcal, a child\n",
-                      self.prompts[server.PLAN])
-        self.assertEqual(self.prompts[server.ESTIMATE], "1. olijfolie\n2. drakenfruit\n3. zeekraal")
-        # one day can't feed a week, so the shared meals grow by the most allowed and Kim's own snacks stay put
-        self.assertIn("1. 1500 g kipfilet: AH Kipfilet (500 g)\n2. 600 g kipdijfilet", self.prompts[server.PACKS])
-        self.assertIn("4. 300 g drakenfruit: AH Mango (1 st)\n5. 1 pak luiers: AH Luiers maat 5", self.prompts[server.PACKS])
-        self.assertRegex(self.posts[-1][0], r"^A day this week: Sam [\d,]+ kcal and about \d+ g protein; Alex [\d,]+ "
-                                            r"kcal and about \d+ g protein; Kim [\d,]+ kcal\. Split every shared meal: "
-                                            r"Sam 41%, Alex 38%, Kim 21%\.\n\n\*Monday\*\nDinner: Chicken stir-fry · "
-                                            r"kipfilet 1500 g")
-        self.assertEqual(server.get(self.con, "people")["from"], "Sam and Alex lose weight; Kim is two, Bo is a baby")
-        self.assertEqual(self.counts[server.PEOPLE], 1)  # read once, kept while the text stays the same
 
     def test_the_button_adds_the_ticked_products_once(self):
-        server.make_plan(self.con)
+        self.post_a_week()
         click = {"type": "block_actions", "user": {"id": "U1"}, "container": {"message_ts": "P1"},
                  "actions": [{"action_id": "plan_add"}], "state": {"values": {
-                     "plan-items-0": {"plan_items": {"selected_options": [{"value": "1"}]}}}}}
+                     "plan-items-0": {"plan_items": {"selected_options": [{"value": "2"}]}}}}}
         server.clicked(click)
         server.clicked(click)
         server.sync([])
-        self.assertEqual(self.puts, [{2: 2}])
-        self.assertIn(("chat.update", "Approved by <@U1>: 1 of 3 products, about €4.98, go to the AH basket."),
+        self.assertEqual(self.puts, [{2: 9}])
+        self.assertIn(("chat.update", "Approved by <@U1>: 1 of 3 products, about €22.41, go to the AH basket."),
                       [(m, (b or {}).get("text")) for m, b in self.calls])
-        self.assertEqual(self.posts[-1], ("Added to the AH basket:\n• meal plan: AH Magere kwark (1 kg) ×2", None))
+        self.assertEqual(self.posts[-1], ("Added to the AH basket:\n• meal plan: AH Magere kwark (1 kg) ×9", None))
         self.assertEqual(server.get(self.con, "plan")["todo"], [])
 
     def test_a_group_slack_sends_no_state_for_stays_ticked(self):
@@ -462,7 +540,7 @@ class MealPlan(unittest.TestCase):
         self.assertEqual(server.ticked({"lines": list(range(12))}, selected), [3, 10, 11])
 
     def test_an_old_plans_button_only_says_so(self):
-        server.make_plan(self.con)
+        self.post_a_week()
         server.clicked({"container": {"message_ts": "OLD"}, "actions": [{"action_id": "plan_add"}]})
         self.assertEqual((self.calls[-1][0], self.calls[-1][1]["ts"]), ("chat.update", "OLD"))
         self.assertIn("replaced", self.calls[-1][1]["text"])
@@ -473,7 +551,7 @@ class MealPlan(unittest.TestCase):
 
         def fail(con, note):
             go.wait(2)
-            raise ValueError("the LLM sent no plan")
+            raise ValueError("the planner sent no plan")
 
         with mock.patch.object(server, "make_plan", side_effect=fail):
             self.assertTrue(server.start_plan())
@@ -481,7 +559,7 @@ class MealPlan(unittest.TestCase):
             go.set()
             self.assertTrue(server._planning.acquire(timeout=2))
             server._planning.release()
-        self.assertIn("the LLM sent no plan", self.posts[-1][0])
+        self.assertIn("the planner sent no plan", self.posts[-1][0])
 
 
 class PlanTiming(unittest.TestCase):
