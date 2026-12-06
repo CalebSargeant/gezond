@@ -85,6 +85,7 @@ Answer with JSON only: {"pick": <candidate number or null>, "sure": <true or fal
 pick is null when no candidate is the thing on the list; then give search words that would find it.
 sure is false when the entry is ambiguous or no candidate clearly fits."""
 PLAN_MODEL = ENV("PLAN_MODEL", "claude-opus-5-5")
+PLAN_EFFORT = ENV("PLAN_EFFORT", "high")  # planning is arithmetic and rules, so it gets more thought
 PLAN_ROUNDS = 5  # the first plan and up to four rounds of fixes
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 AISLES = ("Fruit and veg", "Meat, fish and meat-free", "Dairy and eggs", "Bread, grains and pasta", "Tins and jars",
@@ -409,13 +410,15 @@ def add_items(token, quantities):
         raise ValueError(f'AH refused the items: {out.get("errorMessage") or out["status"]}')
 
 
-def llm(system, prompt, tokens=4096, timeout=90, think=True, model=None, history=(), stream=False):
+def llm(system, prompt, tokens=4096, timeout=90, think=True, model=None, history=(), stream=False, effort=None):
     """The model's JSON answer. history is the conversation before prompt: user and assistant turns in turn."""
     body = {"model": model or LLM_MODEL, "max_tokens": tokens, "messages": [{"role": "system", "content": system}] + [
         {"role": "assistant" if n % 2 else "user", "content": text} for n, text in enumerate(history)] + [
         {"role": "user", "content": prompt}]}
     if not think:  # a long prompt can otherwise spend every token on reasoning and answer nothing
         body["reasoning_effort"] = "none"
+    elif effort:
+        body["reasoning_effort"] = effort
     headers = {"Authorization": "Bearer " + ENV("LLM_API_KEY", "")}
     if stream:  # a long answer streams, so no read waits for all of it
         text = llm_stream(dict(body, stream=True), headers, timeout)
@@ -1422,7 +1425,8 @@ def make_plan(con, note=""):
     turns = [plan_input(con, monday, targets, people, freezer, offers, note)]
     plan = r = None
     for _ in range(PLAN_ROUNDS):
-        answer = llm(PLAN, turns[-1], tokens=128000, timeout=600, model=PLAN_MODEL, history=turns[:-1], stream=True)
+        answer = llm(PLAN, turns[-1], tokens=128000, timeout=600, model=PLAN_MODEL, history=turns[:-1], stream=True,
+                     effort=PLAN_EFFORT)
         if answer.get("ok") is True and r and not r["problems"]:
             break
         if isinstance(answer.get("meals"), list) and isinstance(answer.get("batches"), dict):

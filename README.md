@@ -37,7 +37,7 @@ docker run -p 8080:8080 -e BRIDGE_TOKEN=... -e DATABASE_URL=... ghcr.io/calebsar
 | `AH_WRITE` | `true` to add to the basket. Default `false`: it reads the basket and reports what it would add. |
 | `PUBLIC_URL` | The server's address, used in Slack messages. |
 | `LLM_URL`, `LLM_MODEL`, `LLM_API_KEY` | An OpenAI-compatible chat endpoint (`/v1/chat/completions`). |
-| `PLAN_MODEL` | The model on that endpoint that writes the meal plans (default `claude-opus-5-5`). |
+| `PLAN_MODEL`, `PLAN_EFFORT` | The model on that endpoint that writes the meal plans, and how hard it thinks (default `claude-opus-5-5`, `high`). |
 | `SLACK_BOT_TOKEN`, `SLACK_CHANNEL` | Where it posts. The bot needs `chat:write`, `reactions:write` and `channels:history` (`groups:history` for a private channel), and must be in the channel. |
 | `SLACK_SIGNING_SECRET` | The Slack app's signing secret, for the meal plan buttons. Slack sends each click to `/slack/interactions`, the app's Interactivity Request URL, so Slack must be able to reach that path. When another service holds the app's Socket Mode connection, it can pass the clicks on to that path instead, signed the same way. |
 | `APP_ORIGIN` | The recipes web app's address, such as `https://recipes.example.com`. Passkeys belong to its host. |
