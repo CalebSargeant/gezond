@@ -37,6 +37,7 @@ docker run -p 8080:8080 -e BRIDGE_TOKEN=... -e DATABASE_URL=... ghcr.io/calebsar
 | `AH_WRITE` | `true` to add to the basket. Default `false`: it reads the basket and reports what it would add. |
 | `PUBLIC_URL` | The server's address, used in Slack messages. |
 | `LLM_URL`, `LLM_MODEL`, `LLM_API_KEY` | An OpenAI-compatible chat endpoint (`/v1/chat/completions`). |
+| `PLAN_MODEL`, `PLAN_EFFORT` | The model on that endpoint that writes the meal plans, and how hard it thinks (default `claude-opus-5-5`, `high`). |
 | `SLACK_BOT_TOKEN`, `SLACK_CHANNEL` | Where it posts. The bot needs `chat:write`, `reactions:write` and `channels:history` (`groups:history` for a private channel), and must be in the channel. |
 | `SLACK_SIGNING_SECRET` | The Slack app's signing secret, for the meal plan buttons. Slack sends each click to `/slack/interactions`, the app's Interactivity Request URL, so Slack must be able to reach that path. When another service holds the app's Socket Mode connection, it can pass the clicks on to that path instead, signed the same way. |
 | `APP_ORIGIN` | The recipes web app's address, such as `https://recipes.example.com`. Passkeys belong to its host. |
@@ -124,22 +125,27 @@ more weeks, such as standing volume discounts, are left out.
 
 ## Meal plans
 
-On Saturday from 09:00 (server time), Slack gets a meal plan for the coming week: breakfast, lunch,
-dinner and snacks for each day, built around next week's AH bonus deals, which AH shows from Friday.
+On Saturday from 09:00 (server time) the server plans the coming week: breakfast, lunch, dinner and snacks for
+each person, built around next week's AH bonus deals, which AH shows from Friday. The week goes in the web app's
+Meal plan tab, and Slack gets its shopping list.
 
-- The post lists the products the plan needs, each with a ticked box, the number of packs and the price.
-  Untick what you already have and press **Add to AH basket**. The meals are in a thread under the post.
-- Each ingredient is matched like a list item (see How it picks), so preferences and `map` apply. Pantry
-  staples such as oil and spices are left out and named. An ingredient it isn't sure of gets its best
-  guess, marked `?`, and one it can't find at all is named.
-- The products go into the basket with the same checks as the list: nothing while an order is open or a
-  delivery is booked, and nothing while `AH_WRITE` is off.
-- To stop the Saturday plan, for example when the week's list is posted another way, set the kv key
-  `plan:auto` to `"off"`. `plan` still makes one when asked.
-- The plan follows what `household` says about the people, their goals and how much they want to cook.
-- Saved recipes from the web app come first: the plan uses the ones it planned longest ago for the meals
-  they suit, scaled to the household, and fills the rest of the week as before. The post names them, and
-  their meals say "(saved recipe)" in the thread.
+- Each person's kcal and protein a day come from what `household` says about them (sex, birth date, height,
+  weight, goals, weight to lose and from when, breastfeeding) and their weigh-ins: Mifflin-St Jeor times 1.2, so
+  training and steps are never eaten back. Losing weight takes up to 1 kg a week off, or 500 kcal and never under
+  1,800 while breastfeeding. A goal reached means eating to stay there, and the weigh-in trend corrects a target
+  by 150 kcal at a time (kv `offsets`). Children get a usual amount for their age; babies on milk are left out.
+- `PLAN_MODEL` writes the week from the household text, the targets, the saved recipes (least recently planned
+  first), the last three weeks, the freezer (kv `stock`) and the deals. Every food is matched to an AH product
+  like a list item and counted from AH's nutrition label. The check (each person within 8% of their kcal every
+  day, adults at 90% of their protein, red and processed meat, fish, the fish to avoid while breastfeeding, whole
+  packs) goes back to the model until the week passes, in at most five rounds. A week that never passes isn't
+  posted.
+- The post lists the products, each with a ticked box, the packs and the price. Untick what you already have and
+  press **Add to AH basket**, which adds them with the same checks as the list: nothing while an order is open or
+  a delivery is booked, and nothing while `AH_WRITE` is off. The thread has the dinners and a link to the app.
+- A target that moved over 200 kcal since last week with no planned reason is flagged in the thread and in the
+  week's notes.
+- To stop the Saturday plan, set the kv key `plan:auto` to `"off"`. `plan` still makes one when asked.
 - **Make a new plan** replaces it, and so does `plan`. Before Friday, `plan` plans the current week.
   Prices are today's, so the total is an estimate.
 
