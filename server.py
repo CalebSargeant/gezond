@@ -107,8 +107,8 @@ Targets
 
 Routines
 - Keep to the household's routines: someone who has the same breakfast or lunch every day gets exactly that.
-  Someone who likes variety gets at least 4 different breakfasts and 5 different lunches in the week, and snacks
-  that change too, all different from last week's.
+  Someone who likes variety at breakfast gets at least 4 different breakfasts in the week, at lunch at least 5
+  different lunches, and snacks that change too, all different from last week's.
 - A young child has three meals, a toetje after dinner, milk before bed, and at most two snacks a day: one fruit or
   vegetable and one dairy or grain, from the Schijf van Vijf only (no sweets, biscuits, crisps or juice). Less
   salt, and spreadable cheese rather than slices. Grapes, cherry tomatoes and mini mozzarella balls quartered
@@ -184,7 +184,7 @@ ones, and leave out what it doesn't say. Answer with JSON only:
              after small children>, "lose_kg_week": <0 unless losing weight>,
              "diet_from": "<YYYY-MM-DD they start losing weight, if that's later>", "goal_kg": <goal weight>,
              "goal_fat": <goal body fat %>, "breastfeeding": <share of a baby's milk this person gives from the
-             breast, 0 to 1>, "variety": <true when they like variety in their breakfasts and lunches>}]}"""
+             breast, 0 to 1>, "variety": [<the meals they like to vary: "breakfast", "lunch", both or neither>]}]}"""
 STALE = 7 * 86400  # prices and bonuses change weekly, so a pick older than this is made again
 TICKS = {"shopping_trolley", "white_check_mark", "heavy_check_mark", "+1"}
 NUTRIENTS = {"ENER-": "energy", "PRO-": "protein", "FAT": "fat", "CHOAVL": "carbs", "SUGAR-": "sugar"}
@@ -758,7 +758,7 @@ def person_facts(p):
         return None
     if not name:
         return None
-    out = {"name": name, "born": born, "on_feet": p.get("on_feet") is True, "variety": p.get("variety") is True,
+    out = {"name": name, "born": born, "on_feet": p.get("on_feet") is True, "variety": [m for m in ("breakfast", "lunch") if p.get("variety") is True or m in (p.get("variety") or ())],
            "breastfeeding": min(positive(p.get("breastfeeding")) or 0, 1)}
     if p.get("sex") in ("male", "female"):
         out["sex"] = p["sex"]
@@ -929,7 +929,7 @@ def week_targets(con, monday, people):
             continue
         if t:
             out[p["name"]] = dict(zip(("kcal", "protein", "floor", "why"), t), child=age < 4,
-                                  milk=bool(p.get("breastfeeding")), variety=bool(p.get("variety")))
+                                  milk=bool(p.get("breastfeeding")), variety=p.get("variety") or [])
             if len(raw) > len(h["weights"]):
                 out[p["name"]]["why"] += f", ignored {len(raw) - len(h['weights'])} weigh-ins far from the rest"
     put(con, "offsets", offsets)
@@ -1164,9 +1164,9 @@ def check(plan, look, targets, freezer):
             problems[f"{item}: its name says who it's for ({info.get('name')!r}); say only what it is"] = None
     for name, t in targets.items():
         for meal, least in (("breakfast", 4), ("lunch", 5)):
-            if t.get("variety") and len(days_of[(name, meal)]) < least:
+            if meal in t.get("variety", ()) and len(days_of[(name, meal)]) < least:
                 problems[f"{name}: {len(days_of[(name, meal)])} different {meal}{'es' if meal == 'lunch' else 's'} "
-                         f"this week; someone who likes variety gets at least {least}"] = None
+                         f"this week; someone who likes variety at {meal} gets at least {least}"] = None
     for b in values:
         if abs(used[b] - portions[b]) > 0.05:
             problems[f"batch {b}: {used[b]:.2f} portions eaten or set aside of {portions[b]:g}"] = None
