@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { payload } from "./api";
+import { payload, rows } from "./api";
 
 describe("payload", () => {
   it("trims fields and drops empty ingredient rows", () => {
@@ -18,5 +18,13 @@ describe("payload", () => {
       steps: "Boil.",
       source: "",
     });
+  });
+});
+
+describe("rows", () => {
+  it("trims and drops rows without an item", () => {
+    expect(rows([{ item: " walnoten ", amount: " 310 g " }, { item: "", amount: "2" }])).toEqual([
+      { item: "walnoten", amount: "310 g" },
+    ]);
   });
 });
