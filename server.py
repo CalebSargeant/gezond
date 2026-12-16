@@ -95,9 +95,9 @@ family's food and health, so follow every rule here, and work your numbers out b
 
 You get each person's kcal and protein a day (worked out from their weigh-ins), the household's own description
 (who eats, their routines, likes and budget: where it says something newer than these rules, follow it), its
-standing preferences, the saved recipes, the last three weeks' dinners, last week's plan, the freezer, a batch
-carried over from last week if there is one, AH's bonus deals for the week and a note for this week. Start from
-last week's plan: keep the routines and the amounts that met the targets, and change what should vary.
+standing preferences, the saved recipes, the last three weeks' dinners, last week's plan, what's in the house, a
+batch carried over from last week if there is one, AH's bonus deals for the week and a note for this week. Start
+from last week's plan: keep the routines and the amounts that met the targets, and change what should vary.
 
 Targets
 - Every day, each person within 8% of their kcal, adults at their full protein or more, and never under a floor.
@@ -129,17 +129,23 @@ Dinners
   most 50 g); processed meat (ham, bacon, sausage, sliced meats) at most one 40 g ham lunch, none for a child; fish
   once a week, oily fish at most twice; otherwise chicken, eggs and pulses.
 - While someone breastfeeds: no tuna, eel, swordfish, shark, mackerel or pike for her. None for young children.
-- Use the freezer first. Plan around the bonus deals when one suits a recipe; don't buy a deal you don't need.
+- Plan around the bonus deals when one suits a recipe; don't buy a deal you don't need.
 - Food safety goes in the notes where it applies: move frozen meat to the fridge the night before, cool rice within
   an hour and eat it by the next evening, keep leftovers for the next night only.
 - Christmas (24 to 26 December) and New Year's Eve: a festive but sensible dinner from the saved recipes, and a
   note that those days' targets are a guide.
 - Eggs are fine (PURE, BMJ 2020): no caveats about them.
 
+What's in the house
+- The house list is food the family has beyond the weeks already planned: the freezer, the fridge, the cupboards
+  and opened packs. They keep it, and each plan updates it. Plan around it first, leftovers and food that won't
+  keep before the rest, and buy only what it doesn't cover.
+- A leftover dish on the list is eaten early in the week, as a batch with "carried": true and its ingredients
+  estimated.
+
 Shopping
 - The household's budget is a guide, not a limit.
-- Buy whole packs. What's left of a meat or fish pack goes in the freezer: say so in the notes and count it in
-  freezer_after.
+- Buy whole packs. What's left of a meat or fish pack goes in the freezer: say so in the notes.
 
 Write plain English in short sentences, with no em dashes. Notes hold only this week's tips.
 
@@ -158,8 +164,8 @@ Answer with the week as JSON only, in this shape:
            "kind": ["meat", "red", "processed", "fish", "oily fish", "tuna", "cheese"], "outside_ah": false}},
  "pantry": ["<Dutch AH search words of things assumed at home>"],
  "buy": {"<Dutch AH search words>": [<packs>, "<note>"]},
- "freezer_used": {"<Dutch AH search words>": <grams>},
- "freezer_after": {"<Dutch AH search words>": <grams>},
+ "from_house": {"<Dutch AH search words>": [<grams>, "<the house list's item it comes from>"]},
+ "house_after": [{"item": "<as on the list>", "amount": "<how much and where, like 300 g in the freezer>"}],
  "notes": ["<this week's tips>"]}
 - Grams are as sold: raw meat, dry pasta and rice, drained tins. Millilitres count as grams.
 - A meal row with a batch gives each person their portions of it instead of foods (for example 1.35, 1.55 and 0.55
@@ -170,8 +176,10 @@ Answer with the week as JSON only, in this shape:
   estimate; AH's own label replaces it when there is one. A food counted in pieces at the table, such as eggs or
   bananas, has piece, which also counts the packs of a food sold by the piece. buy gives the packs only where neither
   the product's pack size nor piece says it.
-- freezer_used is what the week takes from the freezer. freezer_after is everything in the freezer once the week's
-  shopping is put away and the week has eaten.
+- from_house is everything the week takes from the house list, leftover dishes included. house_after is the
+  whole list once the week's shopping is put away and the week has eaten: each row with what's left (a row the
+  week uses up goes), plus what's left of the packs bought that will keep, such as frozen meat, nuts, rice or
+  tins. Rows the week doesn't touch stay in the list's own words.
 - Aisles: """ + ", ".join(AISLES) + "."
 REVIEW = """Here is the check of your plan, with the AH product picked for each food. Fix every problem. Check that
 each product is the one you meant, and where it isn't, change that food's search words everywhere. Then answer with
@@ -607,6 +615,14 @@ def recipe_lines(saved, budget=8000):
     return "\n".join(lines) or "(none)"
 
 
+def item_rows(items, most):
+    """Item and amount rows, tidied, with the ones naming nothing left out."""
+    tidy = [{"item": " ".join(str(i.get("item") or "").split())[:100],
+             "amount": " ".join(str(i.get("amount") or "").split())[:40]}
+            for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+    return [i for i in tidy if i["item"]][:most]
+
+
 def clean_recipe(data, old=None):
     """A recipe from the web app, checked field by field. Its id and last use come from the one it replaces."""
     if not isinstance(data, dict):
@@ -615,12 +631,9 @@ def clean_recipe(data, old=None):
         servings = int(data.get("servings"))
     except (TypeError, ValueError):
         servings = 0
-    ingredients = [{"item": " ".join(str(i.get("item") or "").split())[:100],
-                    "amount": " ".join(str(i.get("amount") or "").split())[:40]}
-                   for i in data.get("ingredients") or [] if isinstance(i, dict)]
     recipe = {"id": (old or {}).get("id") or uuid.uuid4().hex[:12],
               "name": " ".join(str(data.get("name") or "").split())[:120], "servings": servings,
-              "ingredients": [i for i in ingredients if i["item"]][:60],
+              "ingredients": item_rows(data.get("ingredients"), 60),
               "steps": str(data.get("steps") or "").strip()[:8000],
               "source": str(data.get("source") or "").strip()[:500], "used": (old or {}).get("used", "")}
     if not (recipe["name"] and 1 <= servings <= 20 and recipe["ingredients"]):
@@ -964,6 +977,10 @@ def plan_rows(plan):
     return rows
 
 
+def norm(text):
+    return " ".join(str(text).casefold().split())
+
+
 def item_info(plan, item):
     info = (plan.get("items") or {}).get(item)
     return info if isinstance(info, dict) else {}
@@ -989,7 +1006,7 @@ def carried_batch(last, monday):
     return None
 
 
-def plan_input(con, monday, targets, people, freezer, offers, note):
+def plan_input(con, monday, targets, people, stock, offers, note):
     """What the planner gets: each person's targets, the household, its recipes, the last weeks and the deals."""
     mon = datetime.date.fromisoformat(monday)
     rows = []
@@ -1017,7 +1034,8 @@ def plan_input(con, monday, targets, people, freezer, offers, note):
             "The last three weeks' dinners:\n" + ("\n".join(recent) or "(none)")
             + "\n\nLast week's plan:\n" + (json.dumps({k: v for k, v in last.items() if k != "monday"},
                                                     ensure_ascii=False) if last else "(none)")
-            + "\n\nIn the freezer: " + (", ".join(f"{g:.0f} g {i}" for i, g in freezer.items()) or "nothing")
+            + "\n\nThe house list:\n" + ("\n".join(f'- {r["item"]}' + (f': {r["amount"]}' if r["amount"] else "")
+                                                for r in stock) or "(nothing on it)")
             + "\n\nCarried over from last week: " + (json.dumps(carry, ensure_ascii=False) if carry else "nothing")
             + f"\n\nNote for this week: {note or '(none)'}\n\nAH's bonus deals that week:\n"
             + ("\n".join(offers) or "(none)"))
@@ -1048,11 +1066,20 @@ def look_up(con, items, token):
     return out
 
 
+GRAMS = {"kg": 1000, "kilo": 1000, "gram": 1, "gr": 1, "g": 1, "ml": 1, "cl": 10, "l": 1000}
+
+
 def pack_grams(label):
     m = re.search(r"\(([\d,.]+)\s*(kg|g|l|ml|cl)\)", label or "")
     if not m:
         return None
-    return float(m[1].replace(",", ".")) * {"kg": 1000, "g": 1, "l": 1000, "ml": 1, "cl": 10}[m[2]]
+    return float(m[1].replace(",", ".")) * GRAMS[m[2]]
+
+
+def grams(amount):
+    """The grams an amount like "310 g" or "1,5 kg in the freezer" starts with; None for "2 portions"."""
+    m = re.match(r"\s*(\d+(?:[.,]\d+)?)\s*(" + "|".join(GRAMS) + r")\b", amount or "", re.I)
+    return float(m[1].replace(",", ".")) * GRAMS[m[2].lower()] if m else None
 
 
 def piece_of(plan, item):
@@ -1076,7 +1103,7 @@ def kinds(plan, item):
     return out
 
 
-def check(plan, look, targets, freezer):
+def check(plan, look, targets, stock):
     """The week checked as a dietitian would: what each person eats a day against their targets, the health
     rules, and the AH shopping list with packs and cost. Each problem says what to fix."""
     problems = {}  # a dict keeps them in order, once each
@@ -1200,10 +1227,26 @@ def check(plan, look, targets, freezer):
             problems[f"{name}: no fish this week"] = None
 
     buy = plan.get("buy") if isinstance(plan.get("buy"), dict) else {}
-    taken = {i: positive(g) or 0 for i, g in (plan.get("freezer_used") or {}).items()}
-    for item, g in taken.items():
-        if g > (freezer.get(item) or 0) + 1:
-            problems[f"the freezer has {freezer.get(item) or 0:.0f} g of {item}, not {g:.0f}"] = None
+    have = {norm(row["item"]): row for row in stock}
+    taken, touched = defaultdict(float), set()  # food -> grams taken from the house list; the rows taken from
+    for item, v in (plan.get("from_house") if isinstance(plan.get("from_house"), dict) else {}).items():
+        row = have.get(norm(v[1])) if isinstance(v, list) and len(v) == 2 and positive(v[0]) else None
+        if row is None:
+            problems[f"from_house for {item} is [grams, an item on the house list]"] = None
+            continue
+        g, most = positive(v[0]), grams(row["amount"])
+        if most is not None and g > most + 1:
+            problems[f"{row['item']}: the house list has {row['amount']}, not {g:.0f} g"] = None
+        taken[item] += g
+        touched.add(norm(row["item"]))
+    after = plan.get("house_after")
+    if not isinstance(after, list) or not all(isinstance(r, dict) and norm(r.get("item") or "") for r in after):
+        problems['house_after is a list of {"item", "amount"} rows'] = None
+    else:  # the family's rows outlive a plan that doesn't use them
+        kept = {norm(r["item"]) for r in after}
+        for key, row in have.items():
+            if key not in touched and key not in kept:
+                problems[f"house_after leaves out {row['item']}, which the week doesn't take from"] = None
     lines, total, used_cost = [], 0.0, 0.0
     for item, g in week.items():
         g -= taken.get(item, 0)
@@ -1235,7 +1278,7 @@ def check(plan, look, targets, freezer):
                       "price": info.get("price"), "cost": cost, "note": note, "source": per100(item)[2],
                       "sure": info.get("sure", True), "bonus": info.get("bonus"), "until": info.get("until")})
     return {"eaten": eaten, "week": week, "intake": intake, "batch_values": values, "health": health, "lines": lines,
-            "total": total, "used_cost": used_cost, "problems": list(problems), "per100": per100,
+            "total": total, "used_cost": used_cost, "problems": list(problems), "per100": per100, "taken": dict(taken),
             "pantry": sorted(i for i in week if i in pantry or item_info(plan, i).get("outside_ah"))}
 
 
@@ -1380,19 +1423,24 @@ def app_week(monday, plan, r, targets, warnings):
         aisles[item_info(plan, ln["item"]).get("aisle") or "Other"].append(
             {"qty": ln["packs"], "label": ln["label"], "price": round(ln["cost"], 2),
              "for": f'{item_info(plan, ln["item"]).get("name") or ln["item"]}, need {amount(plan, ln["item"], ln["grams"])}'})
-    taken = {i: positive(g) for i, g in (plan.get("freezer_used") or {}).items() if positive(g)}
     return {"monday": monday, "cook": [d for d in DAYS if d in cook],
             "people": [{"name": q, "kcal": t["kcal"], "protein": t["protein"]} for q, t in targets.items()],
             "notes": warnings + [str(n) for n in plan.get("notes") or []], "offers": offer_ends(plan, r["lines"]),
-            "freezer": [f"{amount(plan, i, g)} {item_info(plan, i).get('name') or i}" for i, g in taken.items()],
+            "from_house": [f"{amount(plan, i, g)} {item_info(plan, i).get('name') or i}"
+                           for i, g in r["taken"].items() if g],
             "days": days, "recipes": recipes_out,
             "shopping": [{"aisle": a, "items": aisles[a]} for a in sorted(aisles, key=lambda a: (rank.get(a, 99), a))],
             "pantry": [f"{item_info(plan, i).get('name') or i} ({amount(plan, i, r['week'][i])})" for i in r["pantry"]],
             "total": round(r["total"], 2), "food": round(r["used_cost"])}
 
 
-def post_week(con, monday, plan, r, targets, data, warnings):
-    """Put the week in the app and post its shopping list to Slack with the buttons."""
+def post_week(con, monday, plan, r, targets, data, warnings, stock):
+    """Put the week in the app and post its shopping list to Slack with the buttons.
+
+    The house list becomes what the plan leaves, unless the family changed it while the week was planned (stock is
+    the list the plan started from); then theirs stays.
+    """
+    edited = house(con) != stock
     lines = [{"id": ln["id"], "label": ln["label"], "price": ln["price"], "qty": ln["packs"], "guess": not ln["sure"]}
              for ln in r["lines"]]
     cards = [c for c in plan.get("recipes") or [] if isinstance(c, dict)]
@@ -1406,7 +1454,9 @@ def post_week(con, monday, plan, r, targets, data, warnings):
               + f"A day this week: {day}.\nEvery meal with each person's amounts, the recipes and the list by aisle "
               f"are under This week in {f'<{app}|the app>' if app else 'the app'}.\n*Dinners*\n"
               + "\n".join(f'{d["day"]}: {d["dinner"]}' + ("" if d["cook"] else " (last night's)") for d in data["days"])
-              + (f"\nFrom the freezer, so not on the list: {', '.join(data['freezer'])}" if data["freezer"] else "")
+              + (f"\nFrom the house, so not on the list: {', '.join(data['from_house'])}" if data["from_house"] else "")
+              + ("\nThe house list changed while this week was planned, so it doesn't show what the week uses: "
+                 "check it in the app." if edited else "")
               + (f"\n{data['offers']}" if data["offers"] else ""))
     put(con, "week:" + monday, data)
     posted = slack_call("chat.postMessage", {"text": f"Meal plan for the week of {monday}",
@@ -1423,8 +1473,8 @@ def post_week(con, monday, plan, r, targets, data, warnings):
             sql(con, "update recipes set used = %s where id = %s", (monday, saved["id"]))
     put(con, "plan:last", dict(plan, monday=monday))
     put(con, "plan:done", monday)
-    put(con, "stock", {"after": monday, "freezer": {i: positive(g) for i, g in (plan.get("freezer_after") or {}).items()
-                                                    if positive(g)}})
+    if not edited:
+        put(con, "stock", {"after": monday, "items": item_rows(plan.get("house_after"), 200)})
     con.commit()
 
 
@@ -1455,8 +1505,8 @@ def make_plan(con, note=""):
     if problems or not targets:
         raise ValueError("; ".join(problems) or "the household text names nobody to plan for")
     warnings = jumps(con, monday, targets, people)
-    freezer = (get(con, "stock") or {}).get("freezer") or {}
-    turns = [plan_input(con, monday, targets, people, freezer, offers, note)]
+    stock = house(con)
+    turns = [plan_input(con, monday, targets, people, stock, offers, note)]
     plan = r = passed = None
     for _ in range(PLAN_ROUNDS):
         answer = llm(PLAN, turns[-1], tokens=128000, timeout=600, model=PLAN_MODEL, history=turns[:-1], stream=True,
@@ -1466,7 +1516,7 @@ def make_plan(con, note=""):
         if isinstance(answer.get("meals"), list) and isinstance(answer.get("batches"), dict):
             plan = answer
             foods = [i for i in plan_foods(plan) if not item_info(plan, i).get("outside_ah")]
-            r = check(plan, look_up(con, foods, token), targets, freezer)
+            r = check(plan, look_up(con, foods, token), targets, stock)
             if not r["problems"]:
                 passed = plan, r
         elif plan is None:
@@ -1476,7 +1526,7 @@ def make_plan(con, note=""):
         if not passed:  # a later revision can break a week that passed; then the one that passed goes out
             raise ValueError("the plan still had problems after its checks: " + "; ".join(r["problems"][:3]))
         plan, r = passed
-    post_week(con, monday, plan, r, targets, app_week(monday, plan, r, targets, warnings), warnings)
+    post_week(con, monday, plan, r, targets, app_week(monday, plan, r, targets, warnings), warnings, stock)
 
 
 _planning = threading.Lock()
@@ -2104,6 +2154,14 @@ def health(con, method, route, data):
     return 404, {"error": "not found"}
 
 
+def house(con):
+    """The house list: food the family has beyond the weeks already planned, which each new plan updates."""
+    stock = get(con, "stock") or {}
+    if "items" in stock:
+        return stock["items"]
+    return [{"item": i, "amount": f"{g:.0f} g in the freezer"} for i, g in (stock.get("freezer") or {}).items()]
+
+
 def plan_weeks(con, today=None):
     """The planner's weeks for the app, from kv week:<monday>: the one running today and the next, if planned."""
     today = today or datetime.date.today()
@@ -2144,7 +2202,12 @@ def web_api(method, path, headers, body):
                 code, answer = health(con, method, path.removeprefix("/api/health").strip("/"), data)
                 return code, answer, fresh
             if path == "/api/plan" and method == "GET":
-                return 200, {"weeks": plan_weeks(con)}, fresh
+                return 200, {"weeks": plan_weeks(con), "house": house(con)}, fresh
+            if path == "/api/plan" and method == "PUT":
+                if not isinstance(data, dict) or not isinstance(data.get("house"), list):
+                    raise ValueError('send the house list as {"house": [{"item": ..., "amount": ...}]}')
+                put(con, "stock", {"after": (get(con, "stock") or {}).get("after"), "items": item_rows(data["house"], 200)})
+                return 200, {"house": house(con)}, fresh
             return 404, {"error": "not found"}, []
     except ValueError as e:
         return 400, {"error": str(e)}, []
