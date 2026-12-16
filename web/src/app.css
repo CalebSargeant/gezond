@@ -192,6 +192,11 @@ fieldset p {
   flex: 1;
 }
 
+/* House list amounts say where things are, so they get as much room as the food. */
+.house .ingredient input:nth-child(2) {
+  flex: 2;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

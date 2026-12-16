@@ -41,7 +41,9 @@ export interface Week {
   people: { name: string; kcal: number; protein: number | null }[];
   notes: string[];
   offers: string;
-  freezer: string[];
+  from_house?: string[];
+  /** shortcut: weeks planned before the house list say freezer; drop it once those weeks are past (Jan 2027). */
+  freezer?: string[];
   days: Day[];
   recipes: PlanRecipe[];
   shopping: { aisle: string; items: { qty: number; label: string; price: number; for: string }[] }[];
@@ -118,6 +120,7 @@ export function WeekView({ onFail }: { onFail: (e: unknown) => void }) {
   const target = week.people.find((p) => p.name === who);
   const proteinFor = (name: string) => week.people.find((p) => p.name === name)?.protein;
   const dayOf = (code: string) => week.days.find((d) => d.day === code)?.date ?? week.monday;
+  const fromHouse = week.from_house ?? week.freezer ?? [];
   const label = (w: Week) =>
     w.days.some((d) => d.date === today)
       ? "This week"
@@ -258,11 +261,11 @@ export function WeekView({ onFail }: { onFail: (e: unknown) => void }) {
         </article>
       ))}
 
-      {(week.notes.length > 0 || week.freezer.length > 0 || week.offers) && (
+      {(week.notes.length > 0 || fromHouse.length > 0 || week.offers) && (
         <>
           <h2>Notes</h2>
           <ul className="notes">
-            {week.freezer.length > 0 && <li>From the freezer: {week.freezer.join(", ")}.</li>}
+            {fromHouse.length > 0 && <li>From the house, so not on the list: {fromHouse.join(", ")}.</li>}
             {week.notes.map((n) => (
               <li key={n}>{n}</li>
             ))}

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import { ApiError, blank, call, payload, type Ceremony, type Draft, type Recipe } from "./api";
 import { assertionJSON } from "./credential";
+import { HouseView } from "./House";
 import { WeekView } from "./Week";
 
 function message(error: unknown): string {
@@ -87,7 +88,7 @@ function Book({ onSignedOut }: { onSignedOut: () => void }) {
   const [recipes, setRecipes] = useState<Recipe[] | null>(null);
   const [editing, setEditing] = useState<Draft | null>(null);
   const [weighIns, setWeighIns] = useState(false);
-  const [tab, setTab] = useState<"plan" | "recipes">("plan");
+  const [tab, setTab] = useState<"plan" | "recipes" | "house">("plan");
   const [error, setError] = useState("");
 
   function fail(e: unknown) {
@@ -130,6 +131,9 @@ function Book({ onSignedOut }: { onSignedOut: () => void }) {
         <button type="button" aria-pressed={tab === "recipes"} onClick={() => setTab("recipes")}>
           Recipes
         </button>
+        <button type="button" aria-pressed={tab === "house"} onClick={() => setTab("house")}>
+          In the house
+        </button>
       </nav>
       {error && (
         <p className="error" role="alert">
@@ -138,6 +142,8 @@ function Book({ onSignedOut }: { onSignedOut: () => void }) {
       )}
       {tab === "plan" ? (
         <WeekView onFail={fail} />
+      ) : tab === "house" ? (
+        <HouseView onFail={fail} />
       ) : (
         <>
           <header className="bar">

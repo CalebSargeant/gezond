@@ -49,14 +49,17 @@ export function blank(): Draft {
   return { name: "", servings: 4, ingredients: [{ item: "", amount: "" }], steps: "", source: "" };
 }
 
+/** Rows as the API takes them: trimmed, and none without an item. */
+export function rows(items: Ingredient[]): Ingredient[] {
+  return items.map(({ item, amount }) => ({ item: item.trim(), amount: amount.trim() })).filter(({ item }) => item);
+}
+
 /** What the API takes: trimmed fields and no empty ingredient rows. */
 export function payload(draft: Draft): Omit<Draft, "id"> {
   return {
     name: draft.name.trim(),
     servings: draft.servings,
-    ingredients: draft.ingredients
-      .map(({ item, amount }) => ({ item: item.trim(), amount: amount.trim() }))
-      .filter(({ item }) => item),
+    ingredients: rows(draft.ingredients),
     steps: draft.steps.trim(),
     source: draft.source.trim(),
   };
