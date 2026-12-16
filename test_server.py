@@ -442,14 +442,14 @@ class MealPlan(unittest.TestCase):
         plan["items"]["magere kwark"]["name"] = "quark for Kim"
         targets = {"Sam": dict(self.TARGETS["Sam"], protein=320, variety=["breakfast", "lunch"]),
                    "Kim": self.TARGETS["Kim"]}
-        r = server.check(plan, server.look_up(self.con, server.plan_foods(plan), None), targets, {})
+        r = server.check(plan, server.look_up(self.con, server.plan_foods(plan), None), targets, [])
         for problem in ("Sam Mon: 314 g protein vs 320", "Mon breakfast: give each person their own row",
                         "magere kwark: its name says who it's for", "Sam: 1 different breakfasts this week",
                         "Sam: 0 different lunches this week"):
             self.assertTrue(any(p.startswith(problem) for p in r["problems"]), problem)
         self.assertFalse(any(p.startswith("Kim:") for p in r["problems"]))  # Kim didn't ask for variety
         targets["Sam"]["variety"] = ["lunch"]  # the same breakfast every day, lunches that change
-        r = server.check(plan, server.look_up(self.con, server.plan_foods(plan), None), targets, {})
+        r = server.check(plan, server.look_up(self.con, server.plan_foods(plan), None), targets, [])
         self.assertFalse(any("different breakfasts" in p for p in r["problems"]))
         self.assertIn("Sam: 0 different lunches this week; someone who likes variety at lunch gets at least 5",
                       r["problems"])
