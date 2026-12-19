@@ -256,6 +256,16 @@ def http_json(url, body=None, headers=(), method=None, timeout=30):
 
 def ah(path, body=None, token=None, method=None):
     headers = dict(HEADERS, **({"Authorization": "Bearer " + token} if token else {}))
+    try:
+        return http_json(API + path, body, headers, method)
+    except urllib.error.HTTPError as e:
+        if e.code != 401 or not token or token != _anon["token"]:
+            raise
+    # AH can drop an anonymous token long before the expiry it gave, and the server keeps one for days,
+    # so a 401 on it gets one more go with a fresh one.
+    log(f"AH refused the anonymous token on {path.split('?')[0]}, getting a new one")
+    _anon["until"] = 0.0
+    headers["Authorization"] = "Bearer " + anon_token()
     return http_json(API + path, body, headers, method)
 
 
@@ -1545,8 +1555,9 @@ def start_plan(note=""):
             with connect() as con:
                 make_plan(con, note)
         except Exception as e:  # nobody else would hear of it
-            log(f"meal plan failed: {e!r}")
-            slack(f"Making the meal plan failed ({e}). Post `plan` to try again.")
+            where = f" from {urllib.parse.urlsplit(e.url).hostname}" if isinstance(e, urllib.error.HTTPError) else ""
+            log(f"meal plan failed{where}: {e!r}")
+            slack(f"Making the meal plan failed ({e}{where}). Post `plan` to try again.")
             with connect() as con:  # told, so it isn't tried again by itself
                 put(con, "plan:done", plan_week())
         finally:

@@ -704,6 +704,42 @@ class Tokens(unittest.TestCase):
         self.assertIsNone(server.get(self.con, "ah_tokens"))
 
 
+class AnonToken(unittest.TestCase):
+    def setUp(self):
+        server._anon.update(token="stale", until=time.time() + 3600)
+        self.addCleanup(server._anon.update, token="", until=0.0)
+        self.sent = []
+
+    def fake_http(self, refuse):
+        def call(url, body=None, headers=(), method=None, timeout=30):
+            self.sent.append(dict(headers).get("Authorization"))
+            if url.endswith("/token/anonymous"):
+                return {"access_token": "fresh", "expires_in": 600}
+            if dict(headers).get("Authorization") in refuse:
+                raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, None)
+            return []
+        return call
+
+    def test_a_refused_anonymous_token_is_replaced_and_the_call_retried(self):
+        with mock.patch.object(server, "http_json", side_effect=self.fake_http({"Bearer stale"})), \
+                mock.patch.object(server, "log"):
+            self.assertEqual(server.products_by_id([1]), [])
+        self.assertEqual(self.sent, ["Bearer stale", None, "Bearer fresh"])
+        self.assertEqual(server._anon["token"], "fresh")
+
+    def test_a_second_refusal_is_raised_not_looped(self):
+        with mock.patch.object(server, "http_json", side_effect=self.fake_http({"Bearer stale", "Bearer fresh"})), \
+                mock.patch.object(server, "log"), self.assertRaises(urllib.error.HTTPError):
+            server.products_by_id([1])
+        self.assertEqual(len(self.sent), 3)
+
+    def test_a_refused_user_token_is_not_retried(self):
+        with mock.patch.object(server, "http_json", side_effect=self.fake_http({"Bearer mine"})), \
+                self.assertRaises(urllib.error.HTTPError):
+            server.ah("/graphql", {}, "mine")
+        self.assertEqual(self.sent, ["Bearer mine"])
+
+
 class Booked(unittest.TestCase):
     def check(self, basket, active=None, placed=()):
         def fake_ah(path, body=None, token=None, method=None):
