@@ -513,6 +513,7 @@ class MealPlan(unittest.TestCase):
         self.assertTrue(thread.startswith("A day this week: Sam 1,910 kcal and 148 g protein; Kim 1,000 kcal.\n"))
         self.assertIn("*Dinners*\nMon: Chicken stew\nTue: Chicken stew (last night's)\n", thread)
         self.assertIn("The offer prices on chicken breast run until Sunday 13 December.", thread)
+        self.assertNotIn("\nWhy ", thread)  # pack counts the check worked out need no reason
         week = server.get(self.con, "week:2026-12-07")
         meals = {m["meal"]: m["people"] for m in week["days"][1]["meals"]}
         self.assertEqual(meals["Breakfast"][0]["text"], "Kwark: quark 1,000 g")
