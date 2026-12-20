@@ -1635,9 +1635,12 @@ household two adults losing weight, a toddler: who the meal plans are for"""
 COMMAND = re.compile(r"(search|map|prefer|preferences|unprefer|plan|household|help)\b\s*(.*)", re.I | re.S)
 
 
+SENT_USING = re.compile(r"\s*\*?Sent using\*?\s+<@\w+(\|[^>]*)?>\s*$")  # the footer Slack adds to an app's posts
+
+
 def command(con, text, token=None):
     """The answer to one message in the channel, or None when it isn't a command."""
-    found = COMMAND.fullmatch(text)
+    found = COMMAND.fullmatch(SENT_USING.sub("", text))
     if not found:
         return None
     verb, rest = found[1].lower(), found[2].strip()
