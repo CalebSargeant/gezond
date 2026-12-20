@@ -77,7 +77,9 @@ Pick the product the household most likely means, using these rules in order:
 1. It must be the thing on the list. Keep any brand, variety, flavour, fat level or size the entry names.
 2. Follow the household's preferences, even when another product is cheaper or healthier.
 3. Price: pick the lowest price per kg, litre or piece, counting bonus prices. A bigger pack or a
-   multipack is fine when it is cheaper per unit.
+   multipack is fine when it is cheaper per unit. Bread, cheese and other things sold per piece in
+   different sizes compare by weight, not per piece: a half loaf is half a loaf, so it is not cheaper
+   than a whole one for costing less.
 4. Health: among products at about the same price per unit, prefer a better Nutri-Score (A best, E worst).
    With equal scores, prefer more protein, then fat over carbohydrates, then fewer kcal.
 5. Then prefer a product bought before.
@@ -146,6 +148,12 @@ What's in the house
 Shopping
 - The household's budget is a guide, not a limit.
 - Buy whole packs. What's left of a meat or fish pack goes in the freezer: say so in the notes.
+- One product per kind for the whole household: one milk, one yoghurt, one cheese, children included. Adults have
+  the same product in portions that fit their targets.
+- Buy only what the week's meals use: add up each food's grams across every row before choosing packs, and take the
+  fewest packs that cover it. Where a food takes two or more packs and a bigger pack of the same thing exists (a whole
+  loaf rather than half loaves), use the bigger pack. If you keep the smaller packs, because they are cheaper per kg
+  or keep better, give that food a buy entry whose note says why; the family sees that note.
 
 Write plain English in short sentences, with no em dashes. Notes hold only this week's tips.
 
@@ -1467,7 +1475,9 @@ def post_week(con, monday, plan, r, targets, data, warnings, stock):
               + (f"\nFrom the house, so not on the list: {', '.join(data['from_house'])}" if data["from_house"] else "")
               + ("\nThe house list changed while this week was planned, so it doesn't show what the week uses: "
                  "check it in the app." if edited else "")
-              + (f"\n{data['offers']}" if data["offers"] else ""))
+              + (f"\n{data['offers']}" if data["offers"] else "")
+              + "".join(f'\nWhy {ln["packs"]}× {ln["label"]}: {ln["note"]}' for ln in r["lines"]
+                        if ln["packs"] > 1 and isinstance(plan.get("buy"), dict) and ln["item"] in plan["buy"] and ln["note"] not in ("", "?")))
     put(con, "week:" + monday, data)
     posted = slack_call("chat.postMessage", {"text": f"Meal plan for the week of {monday}",
                                              "blocks": plan_blocks(summary), "unfurl_links": False})
