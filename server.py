@@ -146,6 +146,10 @@ What's in the house
 Shopping
 - The household's budget is a guide, not a limit.
 - Buy whole packs. What's left of a meat or fish pack goes in the freezer: say so in the notes.
+- One product per kind for the whole household: one milk, one yoghurt, one cheese, children included. Adults have
+  the same product in portions that fit their targets.
+- Buy only what the week's meals use: add up each food's grams across every row before choosing packs, and take the
+  fewest packs that cover it.
 
 Write plain English in short sentences, with no em dashes. Notes hold only this week's tips.
 
