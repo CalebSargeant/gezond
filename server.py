@@ -111,8 +111,8 @@ Routines
   different lunches, and snacks that change too, all different from last week's.
 - A young child has three meals, a toetje after dinner, milk before bed, and at most two snacks a day: one fruit or
   vegetable and one dairy or grain, from the Schijf van Vijf only (no sweets, biscuits, crisps or juice). Less
-  salt, and spreadable cheese rather than slices. Grapes, cherry tomatoes and mini mozzarella balls quartered
-  lengthwise, apple in thin slices, no whole nuts (thinly spread peanut butter is fine), frozen berries heated.
+  salt, and spreadable cheese rather than slices. Their yoghurt, kwark and cheese are full fat, never low fat or fat
+  free; halfvolle milk is fine. Grapes, cherry tomatoes and mini mozzarella balls quartered lengthwise, apple in thin slices, no whole nuts (thinly spread peanut butter is fine), frozen berries heated.
 - Things bought outside AH, such as protein powder, are outside_ah and go under pantry. When someone has them
   every day, add a note asking how much is left.
 
