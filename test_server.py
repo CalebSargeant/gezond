@@ -198,6 +198,9 @@ class Commands(unittest.TestCase):
         self.assertIn("Not set", server.command(self.con, "household"))
         self.assertEqual(server.command(self.con, "Household two adults,\n a toddler"), "two adults, a toddler")
         self.assertEqual(server.command(self.con, "household"), "two adults, a toddler")
+        footer = "\n*Sent using* <@U0AEMR9CCAF|Claude>"
+        self.assertEqual(server.command(self.con, "prefer full fat yoghurt" + footer), "1. full fat yoghurt")
+        self.assertEqual(server.command(self.con, "unprefer 1" + footer), "No preferences yet.")
         with mock.patch.object(server, "start_plan", side_effect=[True, False]) as start:
             self.assertIn("few minutes", server.command(self.con, "plan more fish"))
             self.assertIn("on its way", server.command(self.con, "plan"))
