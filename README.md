@@ -97,6 +97,7 @@ under your message, can take a few minutes. Other messages are left alone.
 | `prefer Hellmann's for mayonnaise` | Add a preference. Preferences beat price and health. |
 | `preferences` | List the preferences, numbered. |
 | `unprefer 1` | Remove preference 1. |
+| `weekly spaghetti bolognese` | Repeat that saved recipe as a weekly dinner. `weekly spaghetti bolognese off` stops it, `weekly` lists them. |
 | `household two adults losing weight, a toddler` | Who the meal plans are for: the people, their goals, how much they want to cook. `household` shows it. |
 | `plan` | Make a meal plan now. `plan more fish` adds a note for this one. |
 
@@ -134,6 +135,13 @@ Meal plan tab, and Slack gets its shopping list.
   training and steps are never eaten back. Losing weight takes up to 1 kg a week off, or 500 kcal and never under
   1,800 while breastfeeding. A goal reached means eating to stay there, and the weigh-in trend corrects a target
   by 150 kcal at a time (kv `offsets`). Children get a usual amount for their age; babies on milk are left out.
+- The preferences count here too, and beat the household text where they differ. "Sam: the same lunch every day,
+  soup" or "Sam: lose 0.75 kg a week" changes that person's days from the next plan on.
+- Losing faster than 1 kg a week (0.5 kg while breastfeeding) over three weeks of weigh-ins adds food, whatever the
+  pace asked for.
+- Weekly dinners are saved recipes that come back: the easy ones for busy nights. Tick **Weekly dinner** on a recipe
+  in the app, or post `weekly <name>`. Each week cooks two of them, on weekdays, and with more than two they take
+  turns. The other dinners still change from week to week. The check sends a week without its weekly dinners back.
 - `PLAN_MODEL` writes the week from the household text, the targets, the saved recipes (least recently planned
   first), the last three weeks, the freezer (kv `stock`) and the deals. Every food is matched to an AH product
   like a list item and counted from AH's nutrition label. The check (each person within 8% of their kcal every
@@ -152,7 +160,7 @@ Meal plan tab, and Slack gets its shopping list.
 ## Gezond web app
 
 `web/` is Gezond, the web app: the weekly meal plan, weigh-ins, and the household's recipes for the plan to build on: a name, servings, ingredients with
-amounts, and steps or a link. It installs on an iPhone from Safari with Share, Add to Home Screen.
+amounts, steps or a link, and whether it's a weekly dinner. It installs on an iPhone from Safari with Share, Add to Home Screen.
 Its Meal plan tab shows the planned week: each day's meals with each person's amounts, the recipes,
 notes and the shopping list, and next week's once that is planned.
 

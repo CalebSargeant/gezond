@@ -163,7 +163,8 @@ function Book({ onSignedOut }: { onSignedOut: () => void }) {
                   <button className="row" type="button" onClick={() => setEditing(recipe)}>
                     <span className="name">{recipe.name}</span>
                     <span className="muted">
-                      Serves {recipe.servings},{" "}
+                      {recipe.weekly && "Weekly dinner, "}
+                      {recipe.weekly ? "serves" : "Serves"} {recipe.servings},{" "}
                       {recipe.used ? `last planned the week of ${recipe.used}` : "not planned yet"}
                     </span>
                   </button>
@@ -250,6 +251,11 @@ function Editor({
             onChange={(e) => set("servings", Number(e.target.value))}
           />
         </label>
+        <label className="check">
+          <input type="checkbox" checked={form.weekly} onChange={(e) => set("weekly", e.target.checked)} />
+          Weekly dinner
+        </label>
+        <p className="muted">For easy recipes on busy nights. Each week cooks two of these, taking turns.</p>
         <fieldset>
           <legend>Ingredients</legend>
           <p className="muted">Name each one the way you would search for it at AH, in Dutch if you can.</p>

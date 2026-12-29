@@ -207,6 +207,20 @@ class Commands(unittest.TestCase):
         self.assertEqual(start.call_args_list, [mock.call("more fish"), mock.call("")])
 
 
+    def test_weekly_dinners_from_the_channel(self):
+        self.assertIn("No weekly dinners yet", server.command(self.con, "weekly"))
+        for name in ("Spaghetti Bolognese", "Chilli Con Carne", "Spaghetti Carbonara"):
+            server.recipe_book(self.con, "POST", "", {"name": name, "servings": 4, "steps": "Cook.",
+                                                      "ingredients": [{"item": "ui"}]})
+        self.assertEqual(server.command(self.con, "weekly bolognese"), "1. Spaghetti Bolognese")
+        self.assertEqual(server.command(self.con, "weekly chilli con carne"), "1. Spaghetti Bolognese\n2. Chilli Con Carne")
+        self.assertEqual(server.command(self.con, "weekly Bolognese off"), "1. Chilli Con Carne")
+        with self.assertRaisesRegex(ValueError, "Spaghetti Bolognese, Spaghetti Carbonara"):
+            server.command(self.con, "weekly spaghetti")
+        with self.assertRaisesRegex(ValueError, "no saved recipe called lasagne"):
+            server.command(self.con, "weekly lasagne")
+
+
 class Specials(unittest.TestCase):
     def setUp(self):
         self.con = fresh_db(self)
@@ -366,6 +380,7 @@ class MealPlan(unittest.TestCase):
         self.assertEqual(server.target(self.ALEX, {}, mon, 0)[:3], (2280, 128, 1800))  # her diet hasn't started
         self.assertEqual(server.target(self.ALEX, {}, cut, 0)[:3], (1800, 128, 1800))
         self.assertEqual(server.target(self.ALEX, {}, cut, -400)[0], 1800)  # never under the floor
+        self.assertEqual(server.target(self.ALEX, {}, cut, 150)[0], 1950)  # losing too fast adds to the floor
         self.assertEqual(server.target(dict(self.ALEX, breastfeeding=0), {}, cut, 0)[:3], (1390, 108, 1200))
         self.assertEqual(server.target({"born": "2024-01-01"}, {}, mon, 0)[:3], (1000, None, None))
         self.assertIsNone(server.target({"born": "2026-10-01"}, {}, mon, 0))
@@ -394,6 +409,9 @@ class MealPlan(unittest.TestCase):
         fast = weekly(datetime.date(2026, 12, 21), [80, 79.3, 78.6, 77.9])
         self.assertEqual(server.correct("Alex", self.ALEX, fast, offsets, datetime.date(2027, 1, 18)), 150)
         self.assertEqual(server.correct("Alex", self.ALEX, fast, {}, datetime.date(2026, 12, 14)), 0)  # not yet
+        quick = dict(self.SAM, lose_kg_week=0.75)
+        for kgs, change in (([110, 109.1, 108.2, 107.3], 0), ([110, 108.8, 107.6, 106.4], 150)):  # 0.9 and 1.2 kg
+            self.assertEqual(server.correct("Sam", quick, weekly(self.MON, kgs), {}, datetime.date(2027, 1, 4)), change)
         self.assertEqual(server.plausible(slow + weekly(self.MON, [12.4])), slow)  # a toddler on the scale
 
     def test_week_targets_use_the_weigh_ins_and_say_what_is_missing(self):
@@ -575,6 +593,49 @@ class MealPlan(unittest.TestCase):
         carry = server.carried_batch(server.get(self.con, "plan:last"), "2026-12-07")
         self.assertEqual((carry["id"], carry["eaten_last_week"], carry["batch"]["portions"]), ("stew", 11.2, 12.8))
         self.assertIsNone(server.carried_batch(server.get(self.con, "plan:last"), "2026-12-14"))
+
+    def save(self, name, weekly=False, used="", source="https://example.com/x"):
+        made = server.recipe_book(self.con, "POST", "", {
+            "name": name, "servings": 4, "source": source, "weekly": weekly,
+            "ingredients": [{"item": "ui", "amount": "1"}]})[1]
+        server.sql(self.con, "update recipes set used = %s where id = %s", (used, made["id"]))
+        return made["id"]
+
+    def test_weekly_dinners_take_turns_two_a_week(self):
+        self.save("Fish pie")
+        for name, used in (("Spaghetti", "2026-11-30"), ("Chilli", "2026-11-23"), ("Curry", "2026-11-23")):
+            self.save(name, weekly=True, used=used)
+
+        def due(monday):
+            return [r["name"] for r in server.weekly_due(server.recipes(self.con), monday).values()]
+        self.assertEqual(due("2026-12-07"), ["Chilli", "Curry"])
+        server.sql(self.con, "update recipes set used = '2026-12-07' where name in ('Chilli', 'Curry')")
+        self.assertEqual(due("2026-12-07"), ["Chilli", "Curry"])  # a new plan for the same week keeps them
+        self.assertEqual(due("2026-12-14"), ["Spaghetti", "Chilli"])
+
+    def test_the_plan_is_asked_for_the_weekly_dinners_and_checked_for_them(self):
+        server.put(self.con, "household", "Sam and Kim")
+        self.save("Chicken Stew", weekly=True, source="https://example.com/stew")
+        self.answers = [self.week(), {"ok": True}]
+        server.make_plan(self.con)
+        self.assertIn("This week's weekly dinners:\n1. Chicken Stew\n", self.prompts[1][1])
+        plan = self.week()
+        look = server.look_up(self.con, server.plan_foods(plan), None)
+        due = {2: {"name": "Spaghetti", "source": ""}}
+        self.assertEqual(server.check(plan, look, self.TARGETS, [], due)["problems"],
+                         ["Spaghetti is a weekly dinner this week: cook it, with saved 2 on its recipe card"])
+        plan["recipes"][0]["saved"] = 2
+        self.assertEqual(server.check(plan, look, self.TARGETS, [], due)["problems"], [])
+
+    def test_preferences_change_what_is_known_about_people(self):
+        server.put(self.con, "household", "Sam and Kim")
+        server.household_people(self.con)
+        server.preferences(self.con, add="Sam: the same lunch every day")
+        server.household_people(self.con)
+        server.household_people(self.con)  # nothing changed, so not read again
+        asked = [prompt for system, prompt, _ in self.prompts if system is server.PEOPLE]
+        self.assertEqual(len(asked), 2)
+        self.assertIn("- Sam: the same lunch every day", asked[1])
 
     def test_a_long_recipe_book_shrinks_instead_of_losing_recipes(self):
         book = [{"name": f"Dish {n}", "servings": 4, "used": "", "ingredients": [
@@ -1039,6 +1100,11 @@ class WebApp(unittest.TestCase):
                          (201, "Lentil soup", 4, [{"item": "rode linzen", "amount": "250 g"}]))
         self.assertEqual(self.call("PUT", "/api/recipes/" + made["id"], dict(made, servings=6), cookie=cookie)[1],
                          dict(made, servings=6))
+        self.assertFalse(made["weekly"])
+        self.assertTrue(self.call("PUT", "/api/recipes/" + made["id"], dict(made, weekly=True), cookie=cookie)[1]["weekly"])
+        old_app = {k: v for k, v in made.items() if k != "weekly"}  # a phone that hasn't updated yet
+        self.assertTrue(self.call("PUT", "/api/recipes/" + made["id"], old_app, cookie=cookie)[1]["weekly"])
+        self.assertTrue(self.call("GET", "/api/recipes", cookie=cookie)[1][0]["weekly"])
         for bad in ({"name": "No steps", "servings": 2, "ingredients": [{"item": "ui"}]},
                     {"name": "Bad link", "servings": 2, "ingredients": [{"item": "ui"}], "source": "javascript:x"}):
             self.assertEqual(self.call("POST", "/api/recipes", bad, cookie=cookie)[0], 400)
