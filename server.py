@@ -51,6 +51,7 @@ SCHEMA = [
     " primary key (id, week))",
     "create table if not exists recipes (id text primary key, name text, servings integer, ingredients text,"
     " steps text, source text, used text, ts double precision)",
+    "create table if not exists weekly (id text primary key)",  # the recipes that repeat as weekly dinners
     "create table if not exists passkeys (id text primary key, email text, public_key text, sign_count bigint,"
     " ts double precision)",
     "create table if not exists sessions (hash text primary key, email text, expires double precision,"
@@ -97,9 +98,10 @@ family's food and health, so follow every rule here, and work your numbers out b
 
 You get each person's kcal and protein a day (worked out from their weigh-ins), the household's own description
 (who eats, their routines, likes and budget: where it says something newer than these rules, follow it), its
-standing preferences, the saved recipes, the last three weeks' dinners, last week's plan, what's in the house, a
-batch carried over from last week if there is one, AH's bonus deals for the week and a note for this week. Start
-from last week's plan: keep the routines and the amounts that met the targets, and change what should vary.
+standing preferences, the saved recipes, this week's weekly dinners, the last three weeks' dinners, last week's
+plan, what's in the house, a batch carried over from last week if there is one, AH's bonus deals for the week and a
+note for this week. Start from last week's plan: keep the routines and the amounts that met the targets, and change
+what should vary.
 
 Targets
 - Every day, each person within 8% of their kcal, adults at their full protein or more, and never under a floor.
@@ -108,6 +110,8 @@ Targets
 - Children never diet. A young child's plate has half their share of the meat, with more vegetables, rice or pasta.
 
 Routines
+- Preferences are newer than the household's description and last week's plan, and a later one beats an earlier
+  one. Where they change what someone eats, follow them from this week on.
 - Keep to the household's routines: someone who has the same breakfast or lunch every day gets exactly that.
   Someone who likes variety at breakfast gets at least 4 different breakfasts in the week, at lunch at least 5
   different lunches, and snacks that change too, all different from last week's.
@@ -124,9 +128,12 @@ Dinners
   "Freezer" with the portions eaten from it last week, and cook Tuesday, Thursday and Saturday. Otherwise cook
   Monday, Wednesday, Friday and Sunday, and Sunday's batch also makes next Monday's dinner: a "next monday" row on
   Sunday for "Freezer" with that dinner's portions.
-- Pick dinners from the saved recipes, least recently planned first, and skip the last three weeks' dinners. Make
-  each one healthier and say how on its recipe card: wholemeal pasta, brown rice, more vegetables and pulses, less
-  butter, sugar and salt, one stock cube. Each card links the recipe.
+- Cook every one of this week's weekly dinners, the ones listed under that name. They're the family's regulars for
+  busy nights and come back on purpose, so the last three weeks don't rule them out. Put them on weekday cook days,
+  keep them quick and simple to cook, and adapt them to these rules rather than swap them for another dish.
+- Pick the other dinners from the saved recipes, least recently planned first, and skip the last three weeks'
+  dinners. Make each dinner healthier and say how on its recipe card: wholemeal pasta, brown rice, more vegetables
+  and pulses, less butter, sugar and salt, one stock cube. Each card links the recipe.
 - Protein follows human health evidence, per adult per week, raw weight: red meat at most 250 g (a young child at
   most 50 g); processed meat (ham, bacon, sausage, sliced meats) at most one 40 g ham lunch, none for a child; fish
   once a week, oily fish at most twice; otherwise chicken, eggs and pulses.
@@ -149,7 +156,8 @@ Shopping
 - The household's budget is a guide, not a limit.
 - Buy whole packs. What's left of a meat or fish pack goes in the freezer: say so in the notes.
 - One product per kind for the whole household: one milk, one yoghurt, one cheese, children included. Adults have
-  the same product in portions that fit their targets.
+  the same product in portions that fit their targets. Only a preference that names someone's own product, such as
+  a low-fat yoghurt for one adult, adds a second.
 - Buy only what the week's meals use: add up each food's grams across every row before choosing packs, and take the
   fewest packs that cover it. Where a food takes two or more packs and a bigger pack of the same thing exists (a whole
   loaf rather than half loaves), use the bigger pack. If you keep the smaller packs, because they are cheaper per kg
@@ -194,13 +202,15 @@ each product is the one you meant, and where it isn't, change that food's search
 the whole week again as JSON in the same shape, or with {"ok": true} only when there are no problems and every
 product is right."""
 PEOPLE = """You read a household's description and list everyone in it. Use the numbers it gives, even rough
-ones, and leave out what it doesn't say. Answer with JSON only:
+ones, and leave out what it doesn't say. Its standing preferences are newer: where one changes someone's goal or
+routine, it wins, and a later one beats an earlier one. Answer with JSON only:
 {"people": [{"name": "...", "sex": "male" or "female", "born": "YYYY-MM-DD", "height_cm": <number>,
              "weight_kg": <number>, "on_feet": <true when they're on their feet most of the day, such as looking
              after small children>, "lose_kg_week": <0 unless losing weight>,
              "diet_from": "<YYYY-MM-DD they start losing weight, if that's later>", "goal_kg": <goal weight>,
              "goal_fat": <goal body fat %>, "breastfeeding": <share of a baby's milk this person gives from the
-             breast, 0 to 1>, "variety": [<the meals they like to vary: "breakfast", "lunch", both or neither>]}]}"""
+             breast, 0 to 1>, "variety": [<the meals they like to vary: "breakfast", "lunch", both or neither; a
+             meal that is the same every day doesn't vary>]}]}"""
 STALE = 7 * 86400  # prices and bonuses change weekly, so a pick older than this is made again
 TICKS = {"shopping_trolley", "white_check_mark", "heavy_check_mark", "+1"}
 NUTRIENTS = {"ENER-": "energy", "PRO-": "protein", "FAT": "fat", "CHOAVL": "carbs", "SUGAR-": "sugar"}
@@ -610,13 +620,44 @@ def accepted_specials(con):
 
 
 RECIPE = ("id", "name", "servings", "ingredients", "steps", "source", "used")
+WEEKLY = 2  # weekly dinners a week cooks; with more on the list, they take turns
 
 
 def recipes(con, rid=None):
     """The saved recipes, least recently planned first (never planned is ""), or the one with id rid."""
     rows = sql(con, f"select {', '.join(RECIPE)} from recipes" + (" where id = %s" if rid else "")
                + " order by used, ts", (rid,) if rid else ()).fetchall()
-    return [dict(zip(RECIPE, row), ingredients=json.loads(row[3])) for row in rows]
+    weekly = {i for (i,) in sql(con, "select id from weekly").fetchall()}
+    return [dict(zip(RECIPE, row), ingredients=json.loads(row[3]), weekly=row[0] in weekly) for row in rows]
+
+
+def set_weekly(con, rid, on):
+    sql(con, "insert into weekly values (%s) on conflict (id) do nothing" if on else "delete from weekly where id = %s",
+        (rid,))
+    con.commit()
+
+
+def weekly_due(saved, monday):
+    """{number in the saved list: recipe} for the weekly dinners the week of monday cooks: the ones planned longest
+    ago, or the same ones again when that week is planned a second time."""
+    turns = sorted(((n, r) for n, r in enumerate(saved, 1) if r["weekly"]),
+                   key=lambda turn: (turn[1]["used"] != monday, turn[1]["used"]))
+    return dict(turns[:WEEKLY])
+
+
+def weekly_command(con, text):
+    """List the weekly dinners, or put a saved recipe on that list ("<name>") or take it off ("<name> off")."""
+    name, off = re.subn(r"\s+off$", "", text, flags=re.I)
+    if name:
+        saved, key = recipes(con), name.casefold()
+        found = [r for r in saved if r["name"].casefold() == key] or [r for r in saved if key in r["name"].casefold()]
+        if len(found) != 1:
+            raise ValueError(f"which one: {', '.join(r['name'] for r in found)}?" if found else
+                             f"there is no saved recipe called {name}")
+        set_weekly(con, found[0]["id"], not off)
+    rows = sql(con, "select name from recipes join weekly on weekly.id = recipes.id order by recipes.ts").fetchall()
+    return "\n".join(f"{n}. {r}" for n, (r,) in enumerate(rows, 1)) or (
+        "No weekly dinners yet. Post: weekly <a saved recipe's name>, or tick Weekly dinner on the recipe in the app.")
 
 
 def recipe_lines(saved, budget=8000):
@@ -653,7 +694,8 @@ def clean_recipe(data, old=None):
               "name": " ".join(str(data.get("name") or "").split())[:120], "servings": servings,
               "ingredients": item_rows(data.get("ingredients"), 60),
               "steps": str(data.get("steps") or "").strip()[:8000],
-              "source": str(data.get("source") or "").strip()[:500], "used": (old or {}).get("used", "")}
+              "source": str(data.get("source") or "").strip()[:500], "used": (old or {}).get("used", ""),
+              "weekly": data.get("weekly", (old or {}).get("weekly")) is True}
     if not (recipe["name"] and 1 <= servings <= 20 and recipe["ingredients"]):
         raise ValueError("a recipe needs a name, 1 to 20 servings and at least one ingredient")
     if recipe["source"] and not re.fullmatch(r"https?://\S+", recipe["source"]):
@@ -769,13 +811,14 @@ def age_on(born, day):
 
 
 def household_people(con):
-    """Everyone in the household text, as the planner model reads it, kept until the text changes."""
-    text = get(con, "household") or ""
+    """Everyone in the household text, as the planner model reads it with the preferences, kept until either changes."""
+    text, prefs = get(con, "household") or "", preferences(con)
     known = get(con, "people") or {}
-    if text and (known.get("from"), known.get("prompt")) != (text, PEOPLE):
-        found = llm(PEOPLE, text, tokens=16000, timeout=300, model=PLAN_MODEL).get("people")
-        known = {"from": text, "prompt": PEOPLE, "people": [p for p in found if isinstance(p, dict) and p.get("name")]
-                 if isinstance(found, list) else []}
+    if text and [known.get(k) for k in ("from", "prefs", "prompt")] != [text, prefs, PEOPLE]:
+        asked = text + "\n\nStanding preferences:\n" + ("\n".join(f"- {p}" for p in prefs) or "(none)")
+        found = llm(PEOPLE, asked, tokens=16000, timeout=300, model=PLAN_MODEL).get("people")
+        known = {"from": text, "prefs": prefs, "prompt": PEOPLE,
+                 "people": [p for p in found if isinstance(p, dict) and p.get("name")] if isinstance(found, list) else []}
         put(con, "people", known)
     return known.get("people") or [] if text else []
 
@@ -852,8 +895,8 @@ def correct(name, person, weights, offsets, monday):
     """This person's running kcal correction from their weigh-in trend, changed at most once a week.
 
     With four weekly weigh-ins over three weeks or more since the diet started or the last change, losing slower
-    than the pace less 0.25 kg a week takes 150 kcal off, and losing faster than twice the pace (0.5 kg a week while
-    breastfeeding) adds 150, at most 400 either way.
+    than the pace less 0.25 kg a week takes 150 kcal off, and losing faster than twice the pace, or than 1 kg a week
+    (0.5 kg while breastfeeding), adds 150, at most 400 either way.
     """
     entry = offsets.setdefault(name, {"offset": 0, "history": []})
     lose = pace(person, monday)
@@ -863,7 +906,7 @@ def correct(name, person, weights, offsets, monday):
     slope = trend(weights, datetime.date.fromisoformat(since))
     if slope is None:
         return entry["offset"]
-    fast = 0.5 if person.get("breastfeeding") else 2 * lose
+    fast = 0.5 if person.get("breastfeeding") else min(2 * lose, 1)
     change = -150 if slope > -lose + 0.25 else 150 if slope < -fast else 0
     if change:
         entry["offset"] = max(-400, min(400, entry["offset"] + change))
@@ -925,7 +968,8 @@ def target(person, health, monday, offset):
     lose = 0 if reached else pace(person, monday)
     floor = 1800 if milk else 1500 if male else 1200
     cut = 500 if milk else lose * 1100
-    kcal = max(burn - cut + offset, floor) if lose else burn
+    # From the floor up, so losing too fast adds food even when the cut alone would go under it.
+    kcal = max(max(burn - cut, floor) + offset, floor) if lose else burn
     # Protein follows the body they're aiming for: fat needs none, and the goal already reflects sex and muscle.
     protein = round(1.8 * (goal or min(kg, 25 * (cm / 100) ** 2)) + (20 if milk else 0))
     aim = ("reached the goal, eating to stay there" if reached else
@@ -1046,9 +1090,12 @@ def plan_input(con, monday, targets, people, stock, offers, note):
     last = get(con, "plan:last") or {}
     carry = carried_batch(last, monday)
     prefs = "\n".join(f"- {p}" for p in preferences(con)) or "(none)"
+    saved = recipes(con)
+    weekly = "\n".join(f'{n}. {r["name"]}' for n, r in weekly_due(saved, monday).items()) or "(none)"
     return (f"The week of Monday {monday}.\n\nEach person:\n" + "\n".join(rows)
             + f'\n\nThe household: {get(con, "household") or "(not given)"}\n\nPreferences:\n{prefs}\n\n'
-            f"Saved recipes, least recently planned first:\n{recipe_lines(recipes(con), budget=40000)}\n\n"
+            f"Saved recipes, least recently planned first:\n{recipe_lines(saved, budget=40000)}\n\n"
+            f"This week's weekly dinners:\n{weekly}\n\n"
             "The last three weeks' dinners:\n" + ("\n".join(recent) or "(none)")
             + "\n\nLast week's plan:\n" + (json.dumps({k: v for k, v in last.items() if k != "monday"},
                                                     ensure_ascii=False) if last else "(none)")
@@ -1121,9 +1168,18 @@ def kinds(plan, item):
     return out
 
 
-def check(plan, look, targets, stock):
+def cooks(plan, n, recipe):
+    """Whether the plan cooks a saved recipe: one of its recipe cards has its number or its link."""
+    url = (recipe["source"] or "").rstrip("/").lower()
+    return any(card.get("saved") == n or url and url == str(card.get("url") or "").rstrip("/").lower()
+               for card in plan.get("recipes") or []
+               if isinstance(card, dict) and card.get("batch") in (plan.get("batches") or {}))
+
+
+def check(plan, look, targets, stock, weekly=None):
     """The week checked as a dietitian would: what each person eats a day against their targets, the health
-    rules, and the AH shopping list with packs and cost. Each problem says what to fix."""
+    rules, the weekly dinners it should cook ({number: recipe}), and the AH shopping list with packs and cost. Each
+    problem says what to fix."""
     problems = {}  # a dict keeps them in order, once each
     batches = {b: s for b, s in (plan.get("batches") or {}).items() if isinstance(s, dict)}
     pantry = {str(i) for i in plan.get("pantry") or []}
@@ -1212,6 +1268,10 @@ def check(plan, look, targets, stock):
             if meal in t.get("variety", ()) and len(days_of[(name, meal)]) < least:
                 problems[f"{name}: {len(days_of[(name, meal)])} different {meal}{'es' if meal == 'lunch' else 's'} "
                          f"this week; someone who likes variety at {meal} gets at least {least}"] = None
+    for n, recipe in (weekly or {}).items():
+        if not cooks(plan, n, recipe):
+            problems[f'{recipe["name"]} is a weekly dinner this week: cook it, with saved {n} on its recipe '
+                     "card"] = None
     for b in values:
         if abs(used[b] - portions[b]) > 0.05:
             problems[f"batch {b}: {used[b]:.2f} portions eaten or set aside of {portions[b]:g}"] = None
@@ -1486,10 +1546,8 @@ def post_week(con, monday, plan, r, targets, data, warnings, stock):
     slack(thread, posted["ts"])
     with LOCK:
         put(con, "plan", dict(summary, ts=posted["ts"]))
-    numbers = {c.get("saved") for c in cards}
-    urls = {str(c.get("url") or "").rstrip("/").lower() for c in cards} - {""}
     for n, saved in enumerate(recipes(con), 1):
-        if n in numbers or (saved["source"] or "").rstrip("/").lower() in urls:
+        if cooks(plan, n, saved):
             sql(con, "update recipes set used = %s where id = %s", (monday, saved["id"]))
     put(con, "plan:last", dict(plan, monday=monday))
     put(con, "plan:done", monday)
@@ -1526,6 +1584,7 @@ def make_plan(con, note=""):
         raise ValueError("; ".join(problems) or "the household text names nobody to plan for")
     warnings = jumps(con, monday, targets, people)
     stock = house(con)
+    weekly = weekly_due(recipes(con), monday)
     turns = [plan_input(con, monday, targets, people, stock, offers, note)]
     plan = r = passed = None
     for _ in range(PLAN_ROUNDS):
@@ -1536,7 +1595,7 @@ def make_plan(con, note=""):
         if isinstance(answer.get("meals"), list) and isinstance(answer.get("batches"), dict):
             plan = answer
             foods = [i for i in plan_foods(plan) if not item_info(plan, i).get("outside_ah")]
-            r = check(plan, look_up(con, foods, token), targets, stock)
+            r = check(plan, look_up(con, foods, token), targets, stock, weekly)
             if not r["problems"]:
                 passed = plan, r
         elif plan is None:
@@ -1641,8 +1700,9 @@ prefer Hellmann's for mayonnaise: a preference that beats price and health
 preferences: list the preferences
 unprefer 2: remove preference 2
 plan: a meal plan for the week, now (plan more fish: with a note)
+weekly spaghetti bolognese: repeat that saved recipe as a weekly dinner (weekly spaghetti bolognese off: stop)
 household two adults losing weight, a toddler: who the meal plans are for"""
-COMMAND = re.compile(r"(search|map|prefer|preferences|unprefer|plan|household|help)\b\s*(.*)", re.I | re.S)
+COMMAND = re.compile(r"(search|map|prefer|preferences|unprefer|plan|weekly|household|help)\b\s*(.*)", re.I | re.S)
 
 
 SENT_USING = re.compile(r"\s*\*?Sent using\*?\s+<@\w+(\|[^>]*)?>\s*$")  # the footer Slack adds to an app's posts
@@ -1662,6 +1722,8 @@ def command(con, text, token=None):
         return f"{mapping[1]}: {set_mapping(con, mapping[1], pid)}"
     if verb == "plan":
         return "Making a meal plan, give me a few minutes." if start_plan(rest) else "A meal plan is on its way."
+    if verb == "weekly":
+        return weekly_command(con, rest)
     if verb == "household":
         if rest:
             put(con, "household", " ".join(rest.split()))
@@ -1834,7 +1896,7 @@ def recipe_book(con, method, rid, data):
         new = clean_recipe(data)
         sql(con, "insert into recipes values (%s, %s, %s, %s, %s, %s, %s, %s)",
             (*[json.dumps(new[k]) if k == "ingredients" else new[k] for k in RECIPE], time.time()))
-        con.commit()
+        set_weekly(con, new["id"], new["weekly"])
         return 201, new
     old = (recipes(con, rid) or [None])[0] if rid else None
     if not old:
@@ -1846,11 +1908,11 @@ def recipe_book(con, method, rid, data):
         sql(con, "update recipes set name = %s, servings = %s, ingredients = %s, steps = %s, source = %s"
                  " where id = %s", (new["name"], new["servings"], json.dumps(new["ingredients"]), new["steps"],
                                     new["source"], rid))
-        con.commit()
+        set_weekly(con, rid, new["weekly"])
         return 200, new
     if method == "DELETE":
         sql(con, "delete from recipes where id = %s", (rid,))
-        con.commit()
+        set_weekly(con, rid, False)
         return 204, ""
     return 405, {"error": "method not allowed"}
 

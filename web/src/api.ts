@@ -10,6 +10,8 @@ export interface Recipe {
   ingredients: Ingredient[];
   steps: string;
   source: string;
+  /** Repeats as a weekly dinner; with more than two of these, they take turns. */
+  weekly: boolean;
   /** The Monday of the last week a meal plan used it, or "" when none has. */
   used: string;
 }
@@ -46,7 +48,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
 }
 
 export function blank(): Draft {
-  return { name: "", servings: 4, ingredients: [{ item: "", amount: "" }], steps: "", source: "" };
+  return { name: "", servings: 4, ingredients: [{ item: "", amount: "" }], steps: "", source: "", weekly: false };
 }
 
 /** Rows as the API takes them: trimmed, and none without an item. */
@@ -62,5 +64,6 @@ export function payload(draft: Draft): Omit<Draft, "id"> {
     ingredients: rows(draft.ingredients),
     steps: draft.steps.trim(),
     source: draft.source.trim(),
+    weekly: draft.weekly,
   };
 }

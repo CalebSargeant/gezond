@@ -150,6 +150,18 @@ label {
   font-weight: 600;
 }
 
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.check input {
+  width: 1.25rem;
+  min-height: 1.25rem;
+  accent-color: var(--accent);
+}
+
 input,
 textarea {
   width: 100%;

@@ -10,6 +10,7 @@ describe("payload", () => {
         ingredients: [{ item: " rode linzen ", amount: " 250 g " }, { item: " ", amount: "1" }],
         steps: " Boil. ",
         source: "",
+        weekly: true,
       }),
     ).toEqual({
       name: "Lentil soup",
@@ -17,6 +18,7 @@ describe("payload", () => {
       ingredients: [{ item: "rode linzen", amount: "250 g" }],
       steps: "Boil.",
       source: "",
+      weekly: true,
     });
   });
 });
