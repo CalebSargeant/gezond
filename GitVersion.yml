@@ -1,0 +1,4 @@
+# The next version follows the commit messages: a breaking change raises the major version, feat the minor, the rest the patch.
+workflow: GitHubFlow/v1
+major-version-bump-message: '^\w+(\([^)]*\))?!:|(^|\n)BREAKING CHANGE:'
+minor-version-bump-message: '^feat(\([^)]*\))?:'
