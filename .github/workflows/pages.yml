@@ -15,7 +15,7 @@ jobs:
     # Off until the Cloudflare token exists.
     # --branch main publishes to production whatever the ref, so a dispatch from a branch must not run.
     if: vars.PAGES_DEPLOY == 'true' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELFHOSTED_GITHUB_RUNNER || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: web

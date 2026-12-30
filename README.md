@@ -27,7 +27,7 @@ Not affiliated with Albert Heijn. AH doesn't document its app API and may change
 ## Server
 
 ```sh
-docker run -p 8080:8080 -e BRIDGE_TOKEN=... -e DATABASE_URL=... ghcr.io/calebsargeant/gezond:<version>
+docker run -p 8080:8080 -e BRIDGE_TOKEN=... -e DATABASE_URL=... ghcr.io/magmamoose/gezond:<version>
 ```
 
 | Variable | |
