@@ -33,6 +33,7 @@ docker run -p 8080:8080 -e BRIDGE_TOKEN=... -e DATABASE_URL=... ghcr.io/calebsar
 | Variable | |
 |---|---|
 | `BRIDGE_TOKEN` | Shared secret the bridge sends. Also the password for the web page (any user name). |
+| `DINNERS_TOKEN` | Optional. Bearer token for `GET /api/dinners`: the date and dish of each planned dinner from today on, for a voice assistant. It opens nothing else. |
 | `DATABASE_URL` | `postgresql://...`, or a SQLite file path for local runs (default `auto-heijn.db`). |
 | `AH_WRITE` | `true` to add to the basket. Default `false`: it reads the basket and reports what it would add. |
 | `PUBLIC_URL` | The server's address, used in Slack messages. |

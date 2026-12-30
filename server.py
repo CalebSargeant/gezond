@@ -2256,6 +2256,13 @@ def plan_weeks(con, today=None):
     return [json.loads(v) for (v,) in rows.fetchall()]
 
 
+def dinners(con, today=None):
+    """What's for dinner from today on, as far as it's planned: only the dish and whether it's cooked that day."""
+    today = today or datetime.date.today()
+    return [{"date": d["date"], "dinner": d["dinner"], "cook": bool(d.get("cook"))}
+            for week in plan_weeks(con, today) for d in week.get("days") or [] if d["date"] >= today.isoformat()]
+
+
 def web_api(method, path, headers, body):
     """The web app's API, which only its Pages Function reaches. Answers (status, body, extra headers)."""
     if not from_proxy(headers):
@@ -2352,13 +2359,13 @@ class Handler(BaseHTTPRequestHandler):
     def body(self):
         return self.rfile.read(int(self.headers.get("Content-Length") or 0))
 
-    def authorised(self):
+    def authorised(self, name="BRIDGE_TOKEN"):
         given = self.headers.get("Authorization", "")
         if given.startswith("Basic "):
             given = base64.b64decode(given[6:]).decode(errors="replace").partition(":")[2]
         else:
             given = given.removeprefix("Bearer ")
-        return hmac.compare_digest(given.encode(), ENV("BRIDGE_TOKEN", "").encode()) and bool(given)
+        return hmac.compare_digest(given.encode(), ENV(name, "").encode()) and bool(given)
 
     def route(self):
         url = urllib.parse.urlsplit(self.path)
@@ -2377,6 +2384,11 @@ class Handler(BaseHTTPRequestHandler):
         if url.path.startswith(("/api/auth/", "/api/recipes", "/api/health", "/api/plan")):  # the web app and its Shortcut
             code, answer, headers = web_api(self.command, url.path, self.headers, self.body())
             return self.send(code, answer, headers=headers)
+        if url.path == "/api/dinners" and self.command == "GET":  # its own token: it opens nothing but this
+            if not self.authorised("DINNERS_TOKEN"):
+                return self.send(401, {"error": "unauthorised"})
+            with connect() as con:
+                return self.send(200, {"dinners": dinners(con)})
         if not self.authorised():
             if url.path.startswith("/api/"):
                 return self.send(401, {"error": "unauthorised"})

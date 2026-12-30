@@ -869,6 +869,23 @@ class Http(unittest.TestCase):
             urllib.request.urlopen(req, timeout=5)
         self.assertEqual(caught.exception.code, 401)
 
+    def test_the_dinners_token_opens_the_dinners_and_nothing_else(self):
+        def status(path, token):
+            req = urllib.request.Request(self.url.replace("/api/sync", path), headers={"Authorization": f"Bearer {token}"})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return resp.status, json.load(resp)
+            except urllib.error.HTTPError as e:
+                return e.code, None
+
+        with mock.patch.object(server, "connect", return_value=mock.MagicMock()), \
+                mock.patch.object(server, "dinners", return_value=[]):
+            self.assertEqual(status("/api/dinners", "")[0], 401)
+            with mock.patch.dict(os.environ, {"DINNERS_TOKEN": "supper"}):
+                self.assertEqual(status("/api/dinners", "s3cret")[0], 401)
+                self.assertEqual(status("/api/dinners", "supper"), (200, {"dinners": []}))
+                self.assertEqual([status(path, "supper")[0] for path in ("/", "/api/plan")], [401, 401])
+
     def test_every_route_the_web_app_uses_reaches_the_web_api(self):
         paths = ["/api/auth/login/options", "/api/recipes", "/api/recipes/7", "/api/health", "/api/health/weigh-in",
                  "/api/plan"]
@@ -1043,6 +1060,16 @@ class WebApp(unittest.TestCase):
         code, got, _ = self.call("GET", "/api/plan", cookie=cookie)
         self.assertEqual((code, got), (200, {"weeks": server.plan_weeks(self.con), "house": []}))
         self.assertEqual(got["weeks"][0], {"now": 1})
+
+    def test_dinners_say_the_dish_and_nothing_else(self):
+        server.put(self.con, "week:2026-12-07", {"monday": "2026-12-07", "people": [{"name": "Sam", "kcal": 2000}], "days": [
+            {"day": "Sat", "date": "2026-12-12", "dinner": "Soup", "cook": True, "meals": []},
+            {"day": "Sun", "date": "2026-12-13", "dinner": "Chilli", "cook": True, "meals": [{"dish": "Eggs"}]}]})
+        server.put(self.con, "week:2026-12-14", {"monday": "2026-12-14", "days": [
+            {"day": "Mon", "date": "2026-12-14", "dinner": "Chilli", "cook": False, "meals": []}]})
+        self.assertEqual(server.dinners(self.con, datetime.date(2026, 12, 13)), [
+            {"date": "2026-12-13", "dinner": "Chilli", "cook": True}, {"date": "2026-12-14", "dinner": "Chilli", "cook": False}])
+        self.assertEqual(server.dinners(self.con, datetime.date(2027, 1, 4)), [])
 
     def test_the_family_keeps_the_house_list_in_the_app(self):
         cookie = self.session(server.start_session(self.con, "a@example.com"))
