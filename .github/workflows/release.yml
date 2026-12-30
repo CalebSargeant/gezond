@@ -41,7 +41,7 @@ jobs:
   diatreme:
     # Same visibility-based routing as security.yml — see `template_vars` at the
     # top of settings.yml.
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || vars.SELFHOSTED_GITHUB_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: detect

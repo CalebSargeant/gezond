@@ -84,7 +84,7 @@ jobs:
     # (GitHub-hosted minutes are free on public repos, and this keeps them out of
     # the self-hosted queue). Blanking SELFHOSTED_GITHUB_RUNNER is still the
     # instant escape hatch if the self-hosted runners bomb out.
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || vars.SELFHOSTED_GITHUB_RUNNER && 'pool-arm64' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       # v2.11.55 IS THE FLOOR: from it, every upload carries a `repo:<name>`
       # tag. A repo has TWO Dependency-Track projects — this source one and
@@ -120,7 +120,7 @@ jobs:
   sbom:
     if: github.event_name == 'push'
     # `runs_on`, not `runs_on_chargate`: no MegaLinter here, so the general pool.
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || vars.SELFHOSTED_GITHUB_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     # Narrower than the workflow default on purpose: this job posts no comment,
     # uploads no SARIF and mints no OIDC token. It reads the repo and calls out.
     permissions:
