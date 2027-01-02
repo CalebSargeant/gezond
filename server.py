@@ -133,7 +133,7 @@ Dinners
   keep them quick and simple to cook, and adapt them to these rules rather than swap them for another dish.
 - Pick the other dinners from the saved recipes, least recently planned first, and skip the last three weeks'
   dinners. Make each dinner healthier and say how on its recipe card: wholemeal pasta, brown rice, more vegetables
-  and pulses, less butter, sugar and salt, one stock cube. Each card links the recipe.
+  and pulses, less butter, sugar and salt, one stock cube. Each card links the recipe it comes from, if any.
 - Protein follows human health evidence, per adult per week, raw weight: red meat at most 250 g (a young child at
   most 50 g); processed meat (ham, bacon, sausage, sliced meats) at most one 40 g ham lunch, none for a child; fish
   once a week, oily fish at most twice; otherwise chicken, eggs and pulses.
@@ -772,7 +772,7 @@ def plan_blocks(plan):
         group = options[n:n + 10]
         blocks.append({"type": "actions", "block_id": f"plan-items-{n // 10}", "elements": [
             {"type": "checkboxes", "action_id": "plan_items", "options": group, "initial_options": group}]})
-    notes = ([f'From your saved recipes: {", ".join(plan["recipes"])}'] if plan.get("recipes") else []) + (
+    notes = ([f'Dinners: {", ".join(plan["recipes"])}'] if plan.get("recipes") else []) + (
         [f'Check you have: {", ".join(plan["pantry"])}'] if plan["pantry"] else []) + (
         [f'No AH product found, so left out: {", ".join(plan["missing"])}'] if plan["missing"] else [])
     if notes:

@@ -91,6 +91,16 @@ function dateText(iso: string, options: Intl.DateTimeFormatOptions): string {
   return new Date(`${iso}T12:00:00`).toLocaleDateString([], options);
 }
 
+function RecipeTitle({ r }: { r: PlanRecipe }) {
+  return r.url ? (
+    <a href={r.url} target="_blank" rel="noopener noreferrer">
+      {r.title}
+    </a>
+  ) : (
+    <>{r.title}</>
+  );
+}
+
 function kcal(n: number): string {
   return `${n.toLocaleString()} kcal`;
 }
@@ -193,9 +203,7 @@ export function WeekView({ onFail }: { onFail: (e: unknown) => void }) {
         .filter((r) => r.day === shown.day)
         .map((r) => (
           <p key={r.title}>
-            <a href={r.url} target="_blank" rel="noopener noreferrer">
-              {r.title}
-            </a>{" "}
+            <RecipeTitle r={r} />{" "}
             <span className="muted">{r.schedule}</span>
           </p>
         ))}
@@ -236,9 +244,7 @@ export function WeekView({ onFail }: { onFail: (e: unknown) => void }) {
         <article className="card" key={`${r.day} ${r.title}`}>
           <p className="muted">{dateText(dayOf(r.day), { weekday: "long" })}</p>
           <h3>
-            <a href={r.url} target="_blank" rel="noopener noreferrer">
-              {r.title}
-            </a>{" "}
+            <RecipeTitle r={r} />{" "}
             <span className="muted">{r.by}</span>
           </h3>
           <p>{r.changes}</p>
